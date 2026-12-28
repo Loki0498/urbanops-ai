@@ -22,6 +22,14 @@ The application brings together operational data, vendor quotations, procurement
 
 ![UrbanOps AI Document Intelligence Details](urbanops-document-intelligence-details.png)
 
+### Gemini-Powered Procurement AI Assistant
+
+![UrbanOps AI Assistant Response](urbanops-ai-assistant-response.png)
+
+### AI Response Verification
+
+![UrbanOps AI Assistant Verification](urbanops-ai-assistant-verification.png)
+
 
 ## Key Features
 

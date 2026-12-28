@@ -1,9 +1,9 @@
 # UrbanOps AI
 ### Urban Development, Real Estate & Site Operations Intelligence Platform
 
-UrbanOps AI is a Python-based application designed to demonstrate how data analytics, procurement intelligence, document processing, and generative AI can support urban development and site operations.
+UrbanOps AI is a Python-based application demonstrating how data analytics, procurement intelligence, document processing, and generative AI can support urban development and site operations.
 
-The project brings together operational data, vendor quotations, procurement analysis, and AI-assisted management insights in one interactive dashboard.
+The application brings together operational data, vendor quotations, procurement analysis, and AI-assisted management insights in an interactive dashboard.
 
 ## Key Features
 
@@ -59,30 +59,32 @@ The project brings together operational data, vendor quotations, procurement ana
 
 ```text
 urbanops-ai/
-├── .streamlit/
-│   └── secrets.toml
-├── data/
-├── database/
 ├── modules/
 │   ├── ai_assistant.py
 │   └── procurement_data.py
-├── Reports/
-├── sample_documents/
-├── tests/
 ├── utils/
 │   └── database.py
+├── Reports/
+│   └── urbanops_sample_project_procurement_report.pdf
 ├── .gitignore
+├── README.md
 ├── app.py
 ├── requirements.txt
-└── README.md
+├── test_ai_assistant.py
+├── test_database_context.py
+├── test_gemini.py
+├── test_live_procurement_ai.py
+└── verify_database.py
 ```
+
+The SQLite database and API secrets are maintained locally and are not included in the public repository.
 
 ## Setup Instructions
 
 ### 1. Clone the repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/Loki0498/urbanops-ai.git
 cd urbanops-ai
 ```
 
@@ -108,7 +110,9 @@ pip install -r requirements.txt
 
 ### 5. Configure the Gemini API key
 
-Create a file named `.streamlit/secrets.toml` and add:
+Create a folder named `.streamlit` in the project root, then create a file named `secrets.toml` inside it.
+
+Add:
 
 ```toml
 GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"

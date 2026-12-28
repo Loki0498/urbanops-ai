@@ -1,0 +1,13 @@
+# API secrets
+.streamlit/secrets.toml
+.env
+
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# Local database
+database/*.db
+# Local application backups
+app_*.py

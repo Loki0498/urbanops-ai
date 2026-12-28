@@ -14,6 +14,14 @@ The application brings together operational data, vendor quotations, procurement
 
 ![UrbanOps AI Procurement Insights](urbanops-procurement-insights.png)
 
+### Document Intelligence — Overview
+
+![UrbanOps AI Document Intelligence Overview](urbanops-document-intelligence-overview.png)
+
+### Document Intelligence — Extraction Details
+
+![UrbanOps AI Document Intelligence Details](urbanops-document-intelligence-details.png)
+
 
 ## Key Features
 

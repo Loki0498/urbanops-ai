@@ -10,6 +10,10 @@ The application brings together operational data, vendor quotations, procurement
 
 ![UrbanOps AI Dashboard](urbanops-dashboard.png)
 
+### Procurement Insights
+
+![UrbanOps AI Procurement Insights](urbanops-procurement-insights.png)
+
 
 ## Key Features
 

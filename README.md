@@ -5,6 +5,12 @@ UrbanOps AI is a Python-based application demonstrating how data analytics, proc
 
 The application brings together operational data, vendor quotations, procurement analysis, and AI-assisted management insights in an interactive dashboard.
 
+
+## Application Preview
+
+![UrbanOps AI Dashboard](urbanops-dashboard.png)
+
+
 ## Key Features
 
 ### 1. Project Management

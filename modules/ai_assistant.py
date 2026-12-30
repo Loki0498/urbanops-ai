@@ -14,13 +14,13 @@ def generate_procurement_answer(question, context, api_key):
     """
 
     if not question or not question.strip():
-        return "Please enter a procurement question."
+        raise ValueError("Please enter a procurement question.")
 
     if not context or not context.strip():
-        return "No procurement information is available."
+        raise ValueError("No procurement information is available.")
 
     if not api_key:
-        return "Gemini API key is missing. Check your Streamlit secrets."
+        raise RuntimeError("Gemini API key is missing. Check your Streamlit secrets.")
 
     try:
         client = genai.Client(api_key=api_key)
@@ -148,10 +148,10 @@ Rules:
         if response.text:
             return response.text
 
-        return "The AI model returned an empty response."
+        raise RuntimeError("The AI model returned an empty response.")
 
     except Exception as error:
-        return f"Unable to generate an AI response: {error}"
+        raise RuntimeError(f"Unable to generate an AI response: {error}") from error
 def validate_quotation_references(answer, context):
     """Check whether quotation IDs cited by AI exist in the supplied context."""
 

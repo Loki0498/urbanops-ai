@@ -3033,3 +3033,80 @@ elif page == "Document Intelligence":
                                         status = f"Failed — {error}"
 
                                     import_results.append({
+                                        "Vendor": quotation["Vendor Name"],
+                                        "Quotation Amount (INR)": (
+                                            quotation["Quotation Amount (INR)"]
+                                        ),
+                                        "Delivery (Days)": (
+                                            quotation["Delivery Period (Days)"]
+                                        ),
+                                        "Import Result": status
+                                    })
+
+                                results_df = pd.DataFrame(import_results)
+                                st.subheader("Quotation Import Results")
+                                st.dataframe(
+                                    results_df,
+                                    use_container_width=True,
+                                    hide_index=True
+                                )
+
+                                imported_count = sum(
+                                    result["Import Result"]
+                                    == "Imported successfully"
+                                    for result in import_results
+                                )
+                                skipped_count = sum(
+                                    result["Import Result"].startswith("Skipped")
+                                    for result in import_results
+                                )
+                                failed_count = sum(
+                                    result["Import Result"].startswith("Failed")
+                                    for result in import_results
+                                )
+
+                                col1, col2, col3 = st.columns(3)
+                                col1.metric("Imported", imported_count)
+                                col2.metric("Skipped", skipped_count)
+                                col3.metric("Failed", failed_count)
+
+                                if failed_count:
+                                    st.error(
+                                        "One or more quotations could not be "
+                                        "imported. Review the results above."
+                                    )
+                                elif skipped_count and not imported_count:
+                                    st.info(
+                                        "No new records were created. All "
+                                        "selected quotations already existed."
+                                    )
+                                else:
+                                    st.success(
+                                        "Quotation import process completed."
+                                    )
+
+
+                # Display extracted text
+                st.subheader("Extracted Document Text")
+
+                st.text_area(
+                    "Document contents",
+                    value=extracted_text,
+                    height=400
+                )
+
+                st.download_button(
+                    "Download Extracted Text",
+                    data=extracted_text,
+                    file_name="extracted_document.txt",
+                    mime="text/plain"
+                )
+
+            else:
+                st.warning(
+                    "No readable text was found. "
+                    "This PDF may contain scanned images."
+                )
+
+        except Exception as error:
+            st.error(f"Could not read this PDF: {error}")

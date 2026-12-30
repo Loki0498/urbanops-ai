@@ -333,133 +333,120 @@ def verify_quotation_facts(answer, context):
         })
 
     return results
-def verify_narrative_claims(answer, context):
-    """
-    Independently verify key procurement claims in the
-    AI narrative against the supplied database context.
-    """
-
+def _parse_vendor_records(context):
+    """Parse the structured vendor blocks produced by get_rfq_context."""
     records = []
-    blocks = re.split(r"(?=Vendor \d+:)", context)
-
+    blocks = re.split(r"(?=Vendor \\d+:)", context)
     for block in blocks:
-        name_match = re.search(r"Vendor \d+:\s*(.+)", block)
-        amount_match = re.search(
-            r"Quotation Amount:\s*INR\s*([\d,]+(?:\.\d+)?)",
-            block
-        )
-        delivery_match = re.search(
-            r"Delivery Period:\s*(\d+)\s*days",
-            block
-        )
-        rating_match = re.search(
-            r"Vendor Rating:\s*([\d.]+)",
-            block
-        )
-        status_match = re.search(
-            r"Rating Verification:\s*([^\r\n]+)",
-            block
-        )
-
-        if not name_match or not amount_match or not delivery_match:
+        name = re.search(r"Vendor \\d+:\\s*(.+)", block)
+        amount = re.search(r"Quotation Amount:\\s*INR\\s*([\\d,]+(?:\\.\\d+)?)", block)
+        delivery = re.search(r"Delivery Period:\\s*(\\d+)\\s*days", block)
+        rating = re.search(r"Vendor Rating:\\s*([\\d.]+)", block)
+        status = re.search(r"Rating Verification:\\s*([^\\r\\n]+)", block)
+        if not (name and amount and delivery):
             continue
-
         records.append({
-            "vendor": name_match.group(1).strip(),
-            "amount": float(amount_match.group(1).replace(",", "")),
-            "delivery_days": int(delivery_match.group(1)),
-            "rating": (
-                float(rating_match.group(1))
-                if rating_match else None
-            ),
-            "verification": (
-                status_match.group(1).strip()
-                if status_match else None
-            )
+            "vendor": name.group(1).strip(),
+            "amount": float(amount.group(1).replace(",", "")),
+            "delivery_days": int(delivery.group(1)),
+            "rating": float(rating.group(1)) if rating else None,
+            "verification": status.group(1).strip() if status else None,
         })
+    return records
 
+
+def verify_narrative_claims(answer, context):
+    """Verify vendor-ranking and rating-status claims within the same sentence.
+
+    This is a deterministic heuristic, not a full natural-language entailment
+    system. It deliberately fails closed when a claim cannot be tied to one
+    vendor in the same sentence.
+    """
+    records = _parse_vendor_records(context)
     if not records:
         return [{
             "claim": "Database records",
             "expected": "Vendor quotation records",
             "result": "Could not verify",
-            "passed": False
+            "passed": False,
         }]
 
+    sentences = [
+        part.strip() for part in re.split(r"(?<=[.!?])\\s+|\\n+", answer)
+        if part.strip()
+    ]
     checks = []
 
-    def add_check(claim, expected, passed):
-        checks.append({
-            "claim": claim,
-            "expected": expected,
-            "result": "Verified" if passed else "Not verified",
-            "passed": bool(passed)
-        })
+    rankings = [
+        ("Lowest-priced vendor", min(records, key=lambda x: x["amount"]),
+         r"lowest[- ]priced|lowest price|lowest cost|cheapest"),
+        ("Highest-priced vendor", max(records, key=lambda x: x["amount"]),
+         r"highest[- ]priced|highest price|most expensive"),
+        ("Fastest delivery", min(records, key=lambda x: x["delivery_days"]),
+         r"fastest delivery|fastest"),
+        ("Slowest delivery", max(records, key=lambda x: x["delivery_days"]),
+         r"longest delivery|slowest delivery|longest"),
+    ]
 
-    # Check lowest-priced vendor
-    cheapest = min(records, key=lambda x: x["amount"])
-    add_check(
-        "Lowest-priced vendor",
-        cheapest["vendor"],
-        cheapest["vendor"].lower() in answer.lower()
-        and re.search(
-            r"lowest[- ]priced|lowest price|lowest cost|cheapest",
-            answer,
-            re.IGNORECASE
-        ) is not None
-    )
+    for label, expected_record, keyword_pattern in rankings:
+        claim_sentences = [
+            sentence for sentence in sentences
+            if re.search(keyword_pattern, sentence, re.IGNORECASE)
+        ]
+        if not claim_sentences:
+            continue
 
-    # Check highest-priced vendor
-    expensive = max(records, key=lambda x: x["amount"])
-    add_check(
-        "Highest-priced vendor",
-        expensive["vendor"],
-        expensive["vendor"].lower() in answer.lower()
-        and re.search(
-            r"highest[- ]priced|highest price|most expensive",
-            answer,
-            re.IGNORECASE
-        ) is not None
-    )
-
-    # Check fastest delivery
-    fastest = min(records, key=lambda x: x["delivery_days"])
-    add_check(
-        "Fastest delivery",
-        fastest["vendor"],
-        fastest["vendor"].lower() in answer.lower()
-        and re.search(
-            r"fastest delivery|fastest",
-            answer,
-            re.IGNORECASE
-        ) is not None
-    )
-
-    # Check slowest delivery
-    slowest = max(records, key=lambda x: x["delivery_days"])
-    add_check(
-        "Slowest delivery",
-        slowest["vendor"],
-        slowest["vendor"].lower() in answer.lower()
-        and re.search(
-            r"longest delivery|slowest delivery|longest",
-            answer,
-            re.IGNORECASE
-        ) is not None
-    )
-
-    # Check vendor rating verification statuses
-    for vendor in records:
-        if vendor["verification"]:
-            status = vendor["verification"]
-            add_check(
-                f"{vendor['vendor']} rating verification",
-                status,
-                vendor["vendor"].lower() in answer.lower()
-                and status.lower() in answer.lower()
+        for sentence in claim_sentences:
+            mentioned = [
+                record for record in records
+                if re.search(r"(?<![\\w])" + re.escape(record["vendor"]) + r"(?![\\w])",
+                             sentence, re.IGNORECASE)
+            ]
+            passed = (
+                len(mentioned) == 1
+                and mentioned[0]["vendor"].casefold()
+                == expected_record["vendor"].casefold()
             )
+            checks.append({
+                "claim": label,
+                "expected": expected_record["vendor"],
+                "statement": sentence,
+                "result": "Verified" if passed else "Not verified",
+                "passed": passed,
+            })
 
+    # Status claims must pair the vendor and exact status in one sentence.
+    for record in records:
+        status = record["verification"]
+        if not status:
+            continue
+        status_sentences = [
+            sentence for sentence in sentences
+            if re.search(r"rating|verified|verification|pending",
+                         sentence, re.IGNORECASE)
+            and re.search(r"(?<![\\w])" + re.escape(record["vendor"]) + r"(?![\\w])",
+                          sentence, re.IGNORECASE)
+        ]
+        for sentence in status_sentences:
+            passed = status.casefold() in sentence.casefold()
+            checks.append({
+                "claim": f"{record['vendor']} rating verification",
+                "expected": status,
+                "statement": sentence,
+                "result": "Verified" if passed else "Not verified",
+                "passed": passed,
+            })
+
+    if not checks:
+        return [{
+            "claim": "Narrative claims",
+            "expected": "A supported ranking or rating-status statement",
+            "result": "No supported claim detected; nothing was verified",
+            "passed": False,
+        }]
     return checks
+
+
 def verify_numerical_claims(answer, context):
     """
     Check numerical claims about vendor prices,

@@ -2,14 +2,24 @@
 .streamlit/secrets.toml
 .env
 
-# Python environment
+# Python environments and caches
 .venv/
+venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
 
-# Local database
+# Local databases and SQLite sidecar files
 database/*.db
-# Local application backups
-app_*.py
-# Local database backup
+database/*.sqlite
+database/*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+
+# Local backups
+*.bak
+*.backup
 database_before_repair.py
+app_*.py

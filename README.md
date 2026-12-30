@@ -91,9 +91,9 @@ urbanops-ai/
 ├── utils/
 │   ├── database.py
 │   └── sample_data.py
-├── Reports/
+├── Reports/                         # Generated reports (local)
 ├── tests/
-├── .streamlit/
+│   └── test_ai_verification.py
 ├── .gitignore
 ├── README.md
 ├── app.py
@@ -172,11 +172,17 @@ python -m utils.sample_data
 streamlit run app.py
 ```
 
+For a portfolio walkthrough, load the fictional sample data from step 7 first. Keep the Gemini API key configured to use the live Procurement AI Assistant. Other database-backed screens can be explored without a Gemini key.
+
+Generated PDF reports are created from the app's report controls. The `Reports/` folder is not required to launch the application.
+
 ### 9. Run automated tests
 
 ```bash
 python -m pytest -q
 ```
+
+The narrative-verification regression tests are in `tests/test_ai_verification.py`. The older `test_database_context.py` checks the configured local database and therefore requires database initialisation and sample data first.
 
 ## Sample Data & Demonstration
 
@@ -188,7 +194,7 @@ All sample organisations, individuals, ratings, and transactions are illustrativ
 
 UrbanOps AI is a portfolio-stage MVP. Its core project, site, procurement, document intelligence, and AI-assisted analysis workflows have been implemented and manually tested.
 
-The AI verification features use structured and heuristic checks. They are intended to help identify inconsistencies, not to guarantee that every AI-generated statement is correct.
+The AI verification features use structured and heuristic checks. Narrative ranking checks only verify supported claims that can be linked to one vendor in the same sentence. These checks are not a full natural-language fact checker and do not guarantee that every AI-generated statement is correct.
 
 The application is not a production procurement approval system. Management decisions require independent review of source documents, vendor credentials, commercial terms, and contractual requirements.
 

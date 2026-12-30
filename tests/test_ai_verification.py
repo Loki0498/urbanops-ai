@@ -1,5 +1,3 @@
-import pytest
-
 from modules.verification import verify_narrative_claims
 
 

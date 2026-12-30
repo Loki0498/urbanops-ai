@@ -1,12 +1,19 @@
+"""Reads RFQ and quotation records for the AI assistant."""
+import sqlite3
 
 from utils.database import get_connection
+
+
+def _one_line(value, missing="Not recorded"):
+    """Keep a stored value on one line, so typed text cannot imitate a record."""
+    return " ".join(str(value).split()) if value not in (None, "") else missing
 
 
 def get_available_rfqs():
     """Return RFQs available in the UrbanOps database."""
 
     connection = get_connection()
-    connection.row_factory = __import__("sqlite3").Row
+    connection.row_factory = sqlite3.Row
 
     try:
         rows = connection.execute("""
@@ -31,23 +38,10 @@ def get_rfq_context(rfq_id):
     """Retrieve actual vendor quotations for a selected RFQ."""
 
     connection = get_connection()
-    connection.row_factory = __import__("sqlite3").Row
+    connection.row_factory = sqlite3.Row
 
     try:
-        vendor_columns = {
-            row["name"]
-            for row in connection.execute(
-                "PRAGMA table_info(vendors)"
-            ).fetchall()
-        }
-
-        verification_field = (
-            "v.rating_verification"
-            if "rating_verification" in vendor_columns
-            else "'Not recorded' AS rating_verification"
-        )
-
-        query = f"""
+        query = """
             SELECT
                 r.rfq_id,
                 r.description,
@@ -57,7 +51,7 @@ def get_rfq_context(rfq_id):
                 v.vendor_id,
                 v.vendor_name,
                 v.rating,
-                {verification_field},
+                v.rating_verification,
                 v.status AS vendor_status,
                 q.total_amount,
                 q.delivery_days,
@@ -83,25 +77,27 @@ def get_rfq_context(rfq_id):
         first = rows[0]
 
         context = [
-            f"Project: {first['project_name']}",
+            f"Project: {_one_line(first['project_name'])}",
             f"RFQ ID: {first['rfq_id']}",
-            f"RFQ Description: {first['description']}",
-            f"RFQ Status: {first['rfq_status']}",
+            f"RFQ Description: {_one_line(first['description'])}",
+            f"RFQ Status: {_one_line(first['rfq_status'])}",
             "",
             "Vendor Quotations:"
         ]
 
         for index, row in enumerate(rows, start=1):
+            days = row['delivery_days']
+            delivery = 'Not recorded' if days is None else f'{days} days'
             context.extend([
-                f"\nVendor {index}: {row['vendor_name']}",
+                f"\nVendor {index}: {_one_line(row['vendor_name'])}",
                 f"Vendor ID: {row['vendor_id']}",
                 f"Quotation ID: {row['quotation_id']}",
                 f"Quotation Amount: INR {row['total_amount']:,.2f}",
-                f"Delivery Period: {row['delivery_days']} days",
-                f"Payment Terms: {row['payment_terms'] or 'Not recorded'}",
-                f"Vendor Rating: {row['rating']}",
-                f"Rating Verification: {row['rating_verification']}",
-                f"Vendor Status: {row['vendor_status']}"
+                f"Delivery Period: {delivery}",
+                f"Payment Terms: {_one_line(row['payment_terms'])}",
+                f"Vendor Rating: {_one_line(row['rating'])}",
+                f"Rating Verification: {_one_line(row['rating_verification'])}",
+                f"Vendor Status: {_one_line(row['vendor_status'])}"
             ])
 
         context.append(

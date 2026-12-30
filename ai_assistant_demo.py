@@ -43,12 +43,16 @@ question = st.text_input(
 if st.button("Ask Gemini"):
     api_key = st.secrets["GEMINI_API_KEY"]
 
-    with st.spinner("Analysing procurement information..."):
-        answer = generate_procurement_answer(
-            question,
-            context,
-            api_key
-        )
+    try:
+        with st.spinner("Analysing procurement information..."):
+            answer = generate_procurement_answer(
+                question,
+                context,
+                api_key
+            )
+    except (ValueError, RuntimeError) as error:
+        st.error(str(error))
+        st.stop()
 
     st.subheader("AI Assistant Response")
     st.write(answer)

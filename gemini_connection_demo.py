@@ -2,6 +2,8 @@
 import streamlit as st
 from google import genai
 
+from modules.ai_assistant import MODEL_NAME
+
 st.title("UrbanOps AI - Gemini Connection Test")
 
 try:
@@ -11,7 +13,7 @@ try:
 
     with st.spinner("Connecting to Gemini..."):
         response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
+            model=MODEL_NAME,
             contents="Introduce yourself briefly as the AI assistant for UrbanOps AI."
         )
 
@@ -20,4 +22,4 @@ try:
 
 except Exception as e:
     st.error("Gemini connection failed.")
-    st.exception(e)
+    st.write(type(e).__name__)

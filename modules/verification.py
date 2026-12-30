@@ -25,11 +25,12 @@ _CREDIT_AFTER = re.compile(
     re.IGNORECASE,
 )
 _RATING = re.compile(
-    r"\brat(?:ing|ed)\b\s*(?:of|is|at|:)?\s*(\d+(?:\.\d+)?)|\b(\d(?:\.\d+)?)\s*/\s*5\b",
+    r"\brat(?:ing|ed)\b\s*(?:of|is|at|:)?\s*(\d+(?:\.\d+)?)|\b(\d(?:\.\d+)?)\s*/\s*5\b|"
+    r"(?<![\d.])(\d(?:\.\d+)?)[- ](?:star )?rating\b",
     re.IGNORECASE,
 )
 _DIFFERENCE = re.compile(
-    r"\bdifference|\bpremium|\bspread|\bsav(?:e|es|ed|ing|ings)\b|\b(?:more|less|higher|lower|"
+    r"\bdifference|\bpremium|\bexceed(?:s|ed|ing)?\b|\bspread|\bsav(?:e|es|ed|ing|ings)\b|\b(?:more|less|higher|lower|"
     r"cheaper|costlier|faster|slower|longer|shorter|earlier|later|quicker)\b",
     re.IGNORECASE,
 )
@@ -50,6 +51,13 @@ _RANKINGS = [
     ("Highest-rated vendor", "rating", max,
      rf"{_ORDINAL}\b(?:highest|best|top)[- ]rated\b|{_ORDINAL}\bhighest (?:\w+ )?rating\b"),
 ]
+_OTHER_VENDORS_FOLLOW = re.compile(
+    r"\b(?:than|compared|versus|vs|against|over|above|below|followed by|ahead of|exceed(?:s|ing))\b",
+    re.IGNORECASE,
+)
+_OTHER_SUBJECT = re.compile(
+    r"\W*(?:the\s+)?(?:others?|remaining|both|all|neither|each|every|management)\b", re.IGNORECASE
+)
 _COMPARISONS = [
     # (claim, field, +1 when the subject should be higher or -1 when lower, wording)
     ("Cheaper than", "amount", -1,
@@ -178,7 +186,7 @@ def _clauses(sentence, records):
         named = _named(clause, records)
         if named:
             subject = named[0]["vendor"] if len(named) == 1 else None
-        elif subject:
+        elif subject and not _OTHER_SUBJECT.match(clause):
             clause = f"{subject}: {clause}"
         linked.append(clause)
     return linked
@@ -233,17 +241,24 @@ def _check(claim, expected, statement, passed):
 
 
 def _ranked_vendors(clause, match, records):
-    """Return the vendors that a ranking word describes, or [] if it is unclear."""
-    named = _named(clause, records)
-    mentions = _mentions(clause, records)
-    before = [r for start, r in mentions if start < match.start()]
-    after = [start for start, _ in mentions if start >= match.end()]
-    if len(named) > 1 and before and after:
-        # "A is the lowest, INR 10,000 lower than B" ranks A, not B.
-        between = clause[match.end():after[0]]
-        if re.search(r"\b(?:than|compared|versus|vs|against|over|above|below)\b", between, re.IGNORECASE):
-            named = list({r["quotation_id"]: r for r in before}.values())
+    """Return the vendor that a ranking word describes, or [] if it is unclear."""
+    # "A is the lowest, INR 10,000 lower than B, followed by C" ranks only A.
+    rest = _OTHER_VENDORS_FOLLOW.search(clause, match.end())
+    named = _named(clause[:rest.start()] if rest else clause, records)
     return named if len(named) == 1 else []
+
+
+def _only_asks(clause, match, records):
+    """True for "Would you prefer the lowest price?", which claims nothing."""
+    if not clause.endswith("?"):
+        return False
+    mentions = _mentions(clause, records)
+    if any(start < match.start() for start, _ in mentions):
+        return False
+    if not mentions:
+        return True
+    gap = clause[match.end():mentions[0][0]]
+    return len(gap.split()) > 3 or bool(re.search(r"\bor\b", gap, re.IGNORECASE))
 
 
 def _ranking_checks(clause, records):
@@ -253,7 +268,7 @@ def _ranking_checks(clause, records):
         return checks
     for label, field, selector, keyword in _RANKINGS:
         match = re.search(keyword, clause, re.IGNORECASE)
-        if not match:
+        if not match or _only_asks(clause, match, records):
             continue
         values = [r[field] for r in records if r[field] is not None]
         if not values or len(values) < len(records):
@@ -356,6 +371,8 @@ def _status_checks(clause, records):
     stated = _stated_status(clause)
     if stated is None:
         return []
+    if clause.endswith("?") and not re.search(r"\b(?:is|are|being|been)\s+(?:\w+\s+)?(?:un)?verified\b", clause, re.IGNORECASE):
+        return []  # "Should we request verified documents?" claims nothing.
     checks = []
     for record in _named(clause, records):
         recorded = (record["verification"] or "").casefold()
@@ -473,7 +490,7 @@ def verify_numerical_claims(answer, context):
                 owner = _owner(match.start(), mentions)
                 if owner is None:
                     continue
-                stated = float(match.group(1) or match.group(2))
+                stated = float(match.group(1) or match.group(2) or match.group(3))
                 results.append(_numeric(f"{owner['vendor']} rating", owner["rating"], stated,
                                         owner["rating"] is not None and abs(stated - owner["rating"]) < 0.01))
     return results or [{"claim": "Numerical claims", "expected": "No numerical claims detected", "result": "Not checked", "passed": False}]
@@ -495,3 +512,21 @@ def run_all_checks(answer, context):
     }
     return {"summary": summary, "passed": all(summary.values()),
             "facts": facts, "narrative": narrative, "numerical": numerical}
+
+
+def failed_claims(checks):
+    """Describe each failed check in one line, so users see what is wrong."""
+    lines = []
+    for row in checks["facts"]:
+        if not row["overall_match"]:
+            wrong = [name for name in ("amount", "delivery", "payment") if row.get(f"{name}_match") is False]
+            reason = row.get("status") or f"{', '.join(wrong)} differs from the records"
+            lines.append(f"Quotation {row.get('quotation_id', 'data')}: {reason}")
+    for row in checks["narrative"]:
+        if not row["passed"]:
+            lines.append(f"{row.get('statement', row['claim'])} (Records: {row['expected']})")
+    for row in checks["numerical"]:
+        if not row["passed"]:
+            stated = f" stated as {row['AI stated']:,g}" if "AI stated" in row else ""
+            lines.append(f"{row['claim']}{stated} (Records: {row['expected']})")
+    return list(dict.fromkeys(lines))

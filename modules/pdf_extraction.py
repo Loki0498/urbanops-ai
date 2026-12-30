@@ -21,7 +21,7 @@ def _quotation_section(text):
     end = len(lines)
     for index in range(start, len(lines)):
         heading = re.sub(r"\s+", " ", lines[index]).strip().casefold()
-        if re.match(r"^\d+(?:\.\d+)*[.)]?\s+", heading):
+        if re.match(r"^\d+(?:\.\d+)*[.)]\s+", heading):
             end = index
             break
         if heading in {"risks and action items", "risks", "action items"}:

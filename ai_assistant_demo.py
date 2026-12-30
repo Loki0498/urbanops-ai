@@ -5,6 +5,10 @@ from modules.ai_assistant import generate_procurement_answer
 
 
 st.title("UrbanOps AI - Procurement Assistant Test")
+st.caption(
+    "Developer test page. Answers here are not checked against any records. "
+    "Use the Procurement AI Assistant page in app.py for checked answers."
+)
 
 context = """
 RFQ: Supply of 500 bags of cement.
@@ -41,15 +45,17 @@ question = st.text_input(
 )
 
 if st.button("Ask Gemini"):
-    api_key = st.secrets["GEMINI_API_KEY"]
-
     try:
+        api_key = st.secrets["GEMINI_API_KEY"]
         with st.spinner("Analysing procurement information..."):
             answer = generate_procurement_answer(
                 question,
                 context,
                 api_key
             )
+    except (KeyError, FileNotFoundError):
+        st.error("GEMINI_API_KEY was not found in .streamlit/secrets.toml.")
+        st.stop()
     except (ValueError, RuntimeError) as error:
         st.error(str(error))
         st.stop()

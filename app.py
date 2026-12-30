@@ -178,7 +178,7 @@ if page == "Dashboard":
             }
         )
 
-        st.plotly_chart(chart, use_container_width=True)
+        st.plotly_chart(chart, width="stretch")
 
         st.subheader("Recent Projects")
 
@@ -192,7 +192,7 @@ if page == "Dashboard":
                     "status"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -260,7 +260,7 @@ elif page == "Register Project":
 
         submitted = st.form_submit_button(
             "Save Project",
-            use_container_width=True
+            width="stretch"
         )
 
         if submitted:
@@ -309,7 +309,7 @@ elif page == "Project Records":
     if projects.empty:
         st.info("No project records are available yet.")
     else:
-        st.dataframe(projects, use_container_width=True, hide_index=True)
+        st.dataframe(projects, width="stretch", hide_index=True)
         st.caption(f"Total records: {len(projects)}")
 
         st.divider()
@@ -395,7 +395,7 @@ elif page == "Register Site":
 
             submitted = st.form_submit_button(
                 "Save Site",
-                use_container_width=True
+                width="stretch"
             )
 
             if submitted:
@@ -464,7 +464,7 @@ elif page == "Site Records":
                     "expected_end_date"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -544,7 +544,7 @@ elif page == "Site Activity":
 
             submitted = st.form_submit_button(
                 "Save Site Activity",
-                use_container_width=True
+                width="stretch"
             )
 
             if submitted:
@@ -640,7 +640,7 @@ elif page == "Progress Dashboard":
             title="Latest Progress by Site",
             labels={"site": "Site"}
         )
-        st.plotly_chart(chart, use_container_width=True)
+        st.plotly_chart(chart, width="stretch")
 
         st.divider()
 
@@ -661,7 +661,7 @@ elif page == "Progress Dashboard":
                     "safety_observation"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -732,7 +732,7 @@ elif page == "Register Vendor":
 
         submitted = st.form_submit_button(
             "Save Vendor",
-            use_container_width=True
+            width="stretch"
         )
 
         if submitted:
@@ -800,7 +800,7 @@ elif page == "Vendor Records":
                     "status"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -895,7 +895,7 @@ elif page == "Create RFQ":
 
             submitted = st.form_submit_button(
                 "Save RFQ",
-                use_container_width=True
+                width="stretch"
             )
 
             if submitted:
@@ -950,7 +950,7 @@ elif page == "RFQ Records":
                     "status"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1025,7 +1025,7 @@ elif page == "Enter Vendor Quotation":
 
             submitted = st.form_submit_button(
                 "Save Quotation",
-                use_container_width=True
+                width="stretch"
             )
 
             if submitted:
@@ -1088,7 +1088,7 @@ elif page == "Quotation Records":
                     "payment_terms"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1186,7 +1186,7 @@ elif page == "Quotation Comparison":
             }
         )
 
-        st.plotly_chart(chart, use_container_width=True)
+        st.plotly_chart(chart, width="stretch")
 
         st.subheader("Detailed Comparison")
 
@@ -1199,7 +1199,7 @@ elif page == "Quotation Comparison":
                     "payment_terms"
                 ]
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1264,7 +1264,7 @@ elif page == "Procurement Insights":
                 title="Lowest and Highest Quotation for Each RFQ",
                 labels={"rfq": "RFQ"}
             )
-            st.plotly_chart(chart, use_container_width=True)
+            st.plotly_chart(chart, width="stretch")
 
         st.dataframe(
             rfq_summary.rename(columns={
@@ -1275,7 +1275,7 @@ elif page == "Procurement Insights":
                 "highest": "Highest (₹)",
                 "difference": "Difference (₹)"
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1287,7 +1287,7 @@ elif page == "Procurement Insights":
                 "quotation_count": "Quotations",
                 "times_lowest": "Times lowest among competitors"
             }),
-            use_container_width=True,
+            width="stretch",
             hide_index=True
         )
 
@@ -1394,7 +1394,7 @@ elif page == "Procurement Recommendation":
                     result["blocked"][
                         ["vendor_name", "vendor_rating", "rating_verification"]
                     ],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True
                 )
 
@@ -1513,7 +1513,7 @@ elif page == "Procurement Recommendation":
                                 "recommendation_score"
                             ]
                         ].round(2),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True
                     )
 
@@ -1533,7 +1533,7 @@ elif page == "Procurement Recommendation":
 
                     st.plotly_chart(
                         chart,
-                        use_container_width=True
+                        width="stretch"
                     )
 
                     st.info(
@@ -1669,7 +1669,7 @@ elif page == "Procurement AI Assistant":
                     # Mixed numbers and text cannot share a column, so show text.
                     st.dataframe(
                         pd.DataFrame(rows).astype("string").fillna(""),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True
                     )
 
@@ -1683,7 +1683,7 @@ elif page == "Procurement AI Assistant":
                         data=report_pdf,
                         file_name=f"urbanops_ai_procurement_rfq_{selected_rfq_id}.pdf",
                         mime="application/pdf",
-                        use_container_width=True
+                        width="stretch"
                     )
                 except Exception as report_error:
                     st.error(f"Could not generate the AI PDF report: {report_error}")
@@ -1752,7 +1752,7 @@ elif page == "Document Intelligence":
 
                     st.dataframe(
                         information_df,
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True
                     )
                 else:
@@ -1774,7 +1774,7 @@ elif page == "Document Intelligence":
 
                     st.dataframe(
                         quotations_df,
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True
                     )
                 else:
@@ -1793,7 +1793,7 @@ elif page == "Document Intelligence":
                     )
                     st.dataframe(
                         pd.DataFrame({"Lines not read": unread_lines}),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True
                     )
 
@@ -1831,7 +1831,7 @@ elif page == "Document Intelligence":
                     if risk_observations:
                         st.dataframe(
                             pd.DataFrame(risk_observations),
-                            use_container_width=True,
+                            width="stretch",
                             hide_index=True
                         )
                     else:
@@ -1863,7 +1863,7 @@ elif page == "Document Intelligence":
                             data=report_pdf,
                             file_name="urbanops_procurement_decision_report.pdf",
                             mime="application/pdf",
-                            use_container_width=True
+                            width="stretch"
                         )
                     except ImportError:
                         st.warning(
@@ -1957,7 +1957,7 @@ elif page == "Document Intelligence":
 
                             confirm_import = st.form_submit_button(
                                 "Confirm and Import Quotations",
-                                use_container_width=True
+                                width="stretch"
                             )
 
                         if confirm_import:
@@ -2021,7 +2021,7 @@ elif page == "Document Intelligence":
                                 st.subheader("Quotation Import Results")
                                 st.dataframe(
                                     results_df,
-                                    use_container_width=True,
+                                    width="stretch",
                                     hide_index=True
                                 )
 

@@ -15,6 +15,7 @@ from utils.records import (
     add_site_log,
     add_vendor,
     delete_project,
+    delete_quotation,
     load_projects,
     load_quotations,
     load_rfqs,
@@ -22,6 +23,7 @@ from utils.records import (
     load_sites,
     load_vendors,
     set_rating_verification,
+    set_vendor_status,
 )
 
 from modules.procurement_data import get_available_rfqs, get_rfq_context
@@ -34,6 +36,12 @@ from modules.document_processing import (
     extract_project_information,
     has_readable_text,
     read_pdf,
+)
+from modules.analysis import (
+    latest_site_logs,
+    rank_quotations,
+    summarise_rfqs,
+    summarise_vendors,
 )
 from modules.pdf_extraction import read_vendor_quotations
 from modules.procurement_risk import (
@@ -576,53 +584,62 @@ elif page == "Progress Dashboard":
         st.info("No site activity records available yet.")
 
     else:
-        # Key performance indicators
-        total_activities = len(logs)
-        total_workers = logs["workers"].sum()
-        avg_planned = logs["planned_progress"].mean()
-        avg_actual = logs["actual_progress"].mean()
-        total_delay = logs["delay_days"].sum()
+        # Progress figures are cumulative, so only the newest record of
+        # each site describes where that site is now.
+        current = latest_site_logs(logs)
+        avg_planned = current["planned_progress"].mean()
+        avg_actual = current["actual_progress"].mean()
         progress_gap = avg_planned - avg_actual
 
         col1, col2, col3 = st.columns(3)
-
-        col1.metric("Activity Records", total_activities)
-        col2.metric("Total Workers Recorded", int(total_workers))
-        col3.metric("Total Delay", f"{int(total_delay)} days")
+        col1.metric("Activity Records", len(logs))
+        col2.metric(
+            "Worker-days Recorded",
+            int(logs["workers"].sum()),
+            help="Workers added up over every activity record."
+        )
+        col3.metric(
+            "Largest Current Delay",
+            f"{int(current['delay_days'].fillna(0).max())} days"
+        )
 
         col4, col5, col6 = st.columns(3)
-
         col4.metric("Average Planned Progress", f"{avg_planned:.1f}%")
         col5.metric("Average Actual Progress", f"{avg_actual:.1f}%")
-        col6.metric(
-            "Progress Gap",
-            f"{progress_gap:.1f} percentage points",
-            delta=f"{-progress_gap:.1f} pp",
-            delta_color="inverse"
-        )
+        if round(progress_gap, 1) == 0:
+            col6.metric("Progress Gap", "On plan")
+        else:
+            # A negative delta is shown in red, so "behind plan" is red.
+            col6.metric(
+                "Progress Gap",
+                f"{abs(progress_gap):.1f} points "
+                f"{'behind' if progress_gap > 0 else 'ahead'}",
+                delta=f"{-progress_gap:.1f} points"
+            )
+        st.caption("Averages use the latest record of each site.")
 
         st.divider()
 
         # Planned vs actual chart
         st.subheader("Planned vs Actual Progress")
-
-        chart_data = logs[
-            ["site_name", "planned_progress", "actual_progress"]
-        ].melt(
-            id_vars="site_name",
+        chart_data = current.assign(
+            site=current["site_name"] + " (" + current["project_name"] + ")"
+        ).rename(columns={
+            "planned_progress": "Planned", "actual_progress": "Actual"
+        })[["site", "Planned", "Actual"]].melt(
+            id_vars="site",
             var_name="Progress Type",
             value_name="Progress (%)"
         )
-
         chart = px.bar(
             chart_data,
-            x="site_name",
+            x="site",
             y="Progress (%)",
             color="Progress Type",
             barmode="group",
-            title="Planned vs Actual Site Progress"
+            title="Latest Progress by Site",
+            labels={"site": "Site"}
         )
-
         st.plotly_chart(chart, use_container_width=True)
 
         st.divider()
@@ -790,31 +807,47 @@ elif page == "Vendor Records":
         st.caption(f"Total registered vendors: {len(vendors)}")
 
         st.divider()
-        st.subheader("Vendor Rating Verification")
+        st.subheader("Vendor Status and Rating Verification")
 
         for _, vendor in vendors.iterrows():
             st.write(f"**{vendor['vendor_name']}**")
 
-            current_status = vendor["rating_verification"]
+            def options_with(current, choices):
+                """Keep an unexpected stored value selectable."""
+                return choices if current in choices else [current, *choices]
 
-            status_options = [
-                "Pending Verification",
-                "Verified",
-                "Not Verified"
-            ]
+            current_verification, current_status = (
+                value if isinstance(value, str) else "Not recorded"
+                for value in (vendor["rating_verification"], vendor["status"])
+            )
+            verification_options = options_with(
+                current_verification,
+                ["Pending Verification", "Verified", "Not Verified"]
+            )
+            status_options = options_with(
+                current_status, ["Active", "Inactive", "Under Review"]
+            )
 
-            selected_status = st.selectbox(
+            selected_verification = st.selectbox(
                 f"Verification status for {vendor['vendor_name']}",
+                verification_options,
+                index=verification_options.index(current_verification),
+                key=f"verification_{vendor['vendor_id']}"
+            )
+            selected_status = st.selectbox(
+                f"Vendor status for {vendor['vendor_name']}",
                 status_options,
                 index=status_options.index(current_status),
-                key=f"verification_{vendor['vendor_id']}"
+                key=f"vendor_status_{vendor['vendor_id']}"
             )
 
             if st.button(
                 f"Save status for {vendor['vendor_name']}",
                 key=f"save_verification_{vendor['vendor_id']}"
             ):
-                set_rating_verification(int(vendor["vendor_id"]), selected_status)
+                vendor_id = int(vendor["vendor_id"])
+                set_rating_verification(vendor_id, selected_verification)
+                set_vendor_status(vendor_id, selected_status)
                 st.success("Verification status updated.")
                 st.rerun()
 
@@ -1063,6 +1096,28 @@ elif page == "Quotation Records":
             f"Total quotations received: {len(quotations)}"
         )
 
+        st.divider()
+        st.subheader("Remove a Quotation")
+        st.caption("Entered a wrong figure? Remove the quotation, then enter it again.")
+        selected_quotation = st.selectbox(
+            "Select the quotation to remove",
+            quotations["quotation_id"].tolist(),
+            format_func=lambda x: (
+                "ID {quotation_id} - RFQ {rfq_id} - {vendor_name} - "
+                "₹{total_amount:,.2f}"
+            ).format(**quotations[quotations["quotation_id"] == x].iloc[0])
+        )
+        confirm_removal = st.checkbox(
+            "I confirm that I want to remove this quotation permanently.",
+            key=f"confirm_removal_{selected_quotation}"
+        )
+        if st.button("Remove Selected Quotation", type="primary"):
+            if confirm_removal:
+                delete_quotation(selected_quotation)
+                st.rerun()
+            else:
+                st.warning("Please confirm before removing.")
+
 elif page == "Quotation Comparison":
     st.header("Vendor Quotation Comparison")
     st.write("Compare vendor quotations for each Request for Quotation (RFQ).")
@@ -1111,7 +1166,10 @@ elif page == "Quotation Comparison":
         with col3:
             st.metric(
                 "Fastest delivery",
-                f"{comparison['delivery_days'].min()} days"
+                (
+                    "Not recorded" if comparison["delivery_days"].isna().all()
+                    else f"{int(comparison['delivery_days'].min())} days"
+                )
             )
 
         st.subheader("Vendor Price Comparison")
@@ -1167,79 +1225,76 @@ elif page == "Procurement Insights":
         st.info("No quotations available. Add quotations to view insights.")
 
     else:
-        total_value = quotations["total_amount"].sum()
-        average_value = quotations["total_amount"].mean()
-        lowest_value = quotations["total_amount"].min()
-        highest_value = quotations["total_amount"].max()
+        rfq_summary = summarise_rfqs(quotations)
+        vendor_summary = summarise_vendors(quotations)
+        competing = rfq_summary[rfq_summary["quotations"] > 1]
 
         col1, col2 = st.columns(2)
         col3, col4 = st.columns(2)
-
-        with col1:
-            st.metric("Total Quotation Value", f"₹{total_value:,.0f}")
-
-        with col2:
-            st.metric("Average Quotation", f"₹{average_value:,.0f}")
-
-        with col3:
-            st.metric("Lowest Quotation", f"₹{lowest_value:,.0f}")
-
-        with col4:
-            st.metric("Highest Quotation", f"₹{highest_value:,.0f}")
+        col1.metric("Quotations Received", len(quotations))
+        col2.metric("Vendors Quoting", quotations["vendor_id"].nunique())
+        col3.metric("RFQs with Quotations", quotations["rfq_id"].nunique())
+        col4.metric("RFQs with Competing Quotations", len(competing))
 
         st.divider()
+        st.subheader("Price Difference by RFQ")
+        st.caption(
+            "Prices are compared only within the same RFQ, because different "
+            "RFQs ask for different things. A difference is not a confirmed "
+            "saving: scope, quality, delivery and payment terms may differ."
+        )
 
-        st.subheader("Vendor-wise Procurement Analysis")
-
-        vendor_summary = (
-            quotations.groupby("vendor_name", as_index=False)
-            .agg(
-                quotation_count=("quotation_id", "count"),
-                total_quoted=("total_amount", "sum"),
-                average_quoted=("total_amount", "mean")
+        if competing.empty:
+            st.info("No RFQ has two or more quotations to compare yet.")
+        else:
+            chart_data = competing.assign(
+                rfq="RFQ " + competing["rfq_id"].astype(str)
+            ).rename(columns={"lowest": "Lowest", "highest": "Highest"}).melt(
+                id_vars="rfq",
+                value_vars=["Lowest", "Highest"],
+                var_name="Quotation",
+                value_name="Amount (₹)"
             )
-            .sort_values("total_quoted", ascending=False)
-        )
-
-        chart = px.bar(
-            vendor_summary,
-            x="vendor_name",
-            y="total_quoted",
-            color="vendor_name",
-            title="Total Quotation Value by Vendor",
-            labels={
-                "vendor_name": "Vendor",
-                "total_quoted": "Total Quotation Value (₹)"
-            }
-        )
-
-        st.plotly_chart(chart, use_container_width=True)
-
-        st.subheader("Vendor Summary")
+            chart = px.bar(
+                chart_data,
+                x="rfq",
+                y="Amount (₹)",
+                color="Quotation",
+                barmode="group",
+                title="Lowest and Highest Quotation for Each RFQ",
+                labels={"rfq": "RFQ"}
+            )
+            st.plotly_chart(chart, use_container_width=True)
 
         st.dataframe(
-            vendor_summary,
+            rfq_summary.rename(columns={
+                "rfq_id": "RFQ",
+                "rfq_description": "Description",
+                "quotations": "Quotations",
+                "lowest": "Lowest (₹)",
+                "highest": "Highest (₹)",
+                "difference": "Difference (₹)"
+            }),
             use_container_width=True,
             hide_index=True
         )
 
         st.divider()
-
-        st.subheader("Price Difference Analysis")
-
-        price_difference = highest_value - lowest_value
-
-        st.metric(
-            "Difference Between Highest and Lowest Quotations",
-            f"₹{price_difference:,.0f}"
+        st.subheader("Vendor Summary")
+        st.dataframe(
+            vendor_summary.rename(columns={
+                "vendor_name": "Vendor",
+                "quotation_count": "Quotations",
+                "times_lowest": "Times lowest among competitors"
+            }),
+            use_container_width=True,
+            hide_index=True
         )
 
-        st.caption(
-            "This is a comparison of submitted quotation amounts, "
-            "not confirmed savings. Quotations may differ in scope, "
-            "quality, delivery and payment terms."
-        )
 
+# ---------------------------------
+# PROCUREMENT RECOMMENDATION
+# ---------------------------------
 
 elif page == "Procurement Recommendation":
 
@@ -1302,68 +1357,56 @@ elif page == "Procurement Recommendation":
             st.warning("Please assign importance to at least one factor.")
 
         else:
-            # Validate quotation amounts and delivery periods.
-            invalid_quotes = (
-                comparison["total_amount"].isna()
-                | (comparison["total_amount"] <= 0)
-                | comparison["delivery_days"].isna()
-                | (comparison["delivery_days"] <= 0)
+            result = rank_quotations(
+                comparison, price_weight, delivery_weight, rating_weight, demo_mode
+            )
+
+            if not result["excluded"].empty:
+                st.warning(
+                    "Not ranked, because the vendor is not Active: "
+                    + ", ".join(
+                        f"{row.vendor_name} ({row.vendor_status if isinstance(row.vendor_status, str) else 'no status'})"
+                        for row in result["excluded"].itertuples()
+                    )
                 )
 
-            if invalid_quotes.any():
+            if not result["invalid"].empty:
                 st.error(
-                    "Some quotations have invalid prices or delivery periods. "
-                    "Correct these records before generating recommendations."
+                    "Some quotations have invalid prices or delivery periods: "
+                    + ", ".join(result["invalid"]["vendor_name"])
+                    + ". Remove them in Quotation Records and enter them again."
                 )
+
+            elif not result["blocked"].empty:
+                if demo_mode:
+                    st.warning(
+                        "Some vendor ratings are missing or invalid. "
+                        "Demo Mode cannot bypass invalid ratings."
+                    )
+                else:
+                    st.warning(
+                        "Some vendors have missing, invalid, or "
+                        "unverified ratings. A reliable recommendation "
+                        "cannot be generated yet. Verify the ratings in "
+                        "Vendor Records, or set the rating importance to 0."
+                    )
+                st.dataframe(
+                    result["blocked"][
+                        ["vendor_name", "vendor_rating", "rating_verification"]
+                    ],
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+            elif result["ranked"].empty:
+                st.info("No quotation from an Active vendor is available for this RFQ.")
 
             else:
-                                # Validate vendor ratings.
-                comparison["vendor_rating"] = pd.to_numeric(
-                    comparison["vendor_rating"],
-                    errors="coerce"
-                )
+                    comparison = result["ranked"]
+                    leaders = result["leaders"]
+                    winner = comparison.iloc[0]
+                    best_score = f"{winner['recommendation_score']:.1f}/100"
 
-                invalid_ratings = (
-                    comparison["vendor_rating"].isna()
-                    | ~comparison["vendor_rating"].between(0, 5)
-                )
-
-                unverified_ratings = (
-                    comparison["rating_verification"] != "Verified"
-                )
-
-                blocking_ratings = invalid_ratings | (
-                    unverified_ratings & (not demo_mode)
-                )
-
-                if blocking_ratings.any():
-
-                    if demo_mode:
-                        st.warning(
-                            "Some vendor ratings are missing or invalid. "
-                            "Demo Mode cannot bypass invalid ratings."
-                        )
-                    else:
-                        st.warning(
-                            "Some vendors have missing, invalid, or "
-                            "unverified ratings. A reliable recommendation "
-                            "cannot be generated yet."
-                        )
-
-                    st.dataframe(
-                        comparison.loc[
-                            blocking_ratings,
-                            [
-                                "vendor_name",
-                                "vendor_rating",
-                                "rating_verification"
-                            ]
-                        ],
-                        use_container_width=True,
-                        hide_index=True
-                    )
-
-                else:
                     if demo_mode:
                         st.warning(
                             "DEMO MODE: Recommendations use fictional "
@@ -1371,52 +1414,28 @@ elif page == "Procurement Recommendation":
                             "not independently verified."
                         )
 
-                    # Calculate individual performance scores.
-                    lowest_price = comparison["total_amount"].min()
-                    fastest_delivery = comparison["delivery_days"].min()
-
-                    comparison["price_score"] = (
-                        lowest_price / comparison["total_amount"] * 100
-                    )
-
-                    comparison["delivery_score"] = (
-                        fastest_delivery / comparison["delivery_days"] * 100
-                    )
-
-                    comparison["rating_score"] = (
-                        comparison["vendor_rating"] / 5 * 100
-                    )
-
-                    # Calculate weighted overall score.
-                    comparison["recommendation_score"] = (
-                        comparison["price_score"] * price_weight
-                        + comparison["delivery_score"] * delivery_weight
-                        + comparison["rating_score"] * rating_weight
-                    ) / total_weight
-
-                    comparison = comparison.sort_values(
-                        "recommendation_score",
-                        ascending=False
-                    )
-
                     st.divider()
                     st.subheader("Vendor Recommendation Ranking")
 
-                    winner = comparison.iloc[0]
+                    if len(comparison) == 1:
+                        st.info(
+                            f"Only one quotation can be ranked: {winner['vendor_name']}. "
+                            "There is nothing to compare it with, so this is not "
+                            "a recommendation."
+                        )
+                    elif len(leaders) > 1:
+                        st.info(
+                            f"Tie at {best_score}: {', '.join(leaders)}. The chosen "
+                            "priorities do not separate these vendors. Compare scope, "
+                            "quality and payment terms."
+                        )
+                    else:
+                        st.success(
+                            f"Highest-ranked vendor: {winner['vendor_name']} "
+                            f"with a score of {best_score}"
+                        )
 
-                    st.success(
-                        f"Highest-ranked vendor: {winner['vendor_name']} "
-                        f"with a score of "
-                        f"{winner['recommendation_score']:.1f}/100"
-                    )
-
-                    st.subheader("Why Is This Vendor Ranked First?")
-
-                    st.write(
-                        f"**{winner['vendor_name']}** achieved the highest "
-                        f"weighted score of "
-                        f"{winner['recommendation_score']:.1f}/100."
-                    )
+                    st.subheader(f"Score Details: {winner['vendor_name']}")
 
                     col1, col2, col3 = st.columns(3)
 
@@ -1450,7 +1469,7 @@ elif page == "Procurement Recommendation":
                         f"- Vendor rating performance: {winner['rating_score']:.1f}/100"
                     )
 
-                    if len(comparison) > 1:
+                    if len(comparison) > 1 and len(leaders) == 1:
                         runner_up = comparison.iloc[1]
 
                         st.markdown(
@@ -1525,9 +1544,6 @@ elif page == "Procurement Recommendation":
                     )
 
 
-# ---------------------------------
-# DOCUMENT INTELLIGENCE
-# ---------------------------------
 
 
 # ---------------------------------
@@ -1675,6 +1691,10 @@ elif page == "Procurement AI Assistant":
     except Exception as error:
         st.error(f"Could not retrieve procurement records: {error}")
 
+
+# ---------------------------------
+# DOCUMENT INTELLIGENCE
+# ---------------------------------
 
 elif page == "Document Intelligence":
 

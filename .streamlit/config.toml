@@ -1,3 +1,5 @@
 [server]
+# The app has no login, so only this computer can open it.
+address = "localhost"
 # Keep in step with MAX_PDF_MB in modules/document_processing.py
 maxUploadSize = 25

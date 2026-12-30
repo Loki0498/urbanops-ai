@@ -8,6 +8,8 @@ The application brings together operational data, vendor quotations, procurement
 
 ## Application Preview
 
+The AI assistant and document screenshots show an earlier version. The current pages also show a pass or fail banner and a list of unread lines.
+
 ![UrbanOps AI Dashboard](urbanops-dashboard.png)
 
 ### Procurement Insights
@@ -85,25 +87,30 @@ The application brings together operational data, vendor quotations, procurement
 
 ```text
 urbanops-ai/
+├── app.py                       # Streamlit pages
 ├── modules/
-│   ├── ai_assistant.py
-│   ├── procurement_data.py
-│   └── verification.py
+│   ├── ai_assistant.py          # Gemini prompt and request
+│   ├── analysis.py              # Ranking, RFQ insights, site progress
+│   ├── document_processing.py   # Safe PDF reading and project fields
+│   ├── payment_terms.py         # Payment-term comparison
+│   ├── pdf_extraction.py        # Vendor quotations from PDF text
+│   ├── procurement_data.py      # Records given to the AI assistant
+│   ├── procurement_risk.py      # Risk flags and score
+│   ├── reports.py               # PDF reports
+│   └── verification.py          # Checks of AI answers against records
 ├── utils/
-│   ├── database.py
-│   └── sample_data.py
-├── tests/
-│   ├── test_ai_verification.py
-│   └── test_verification.py
-├── .github/
-│   └── workflows/
-│       └── tests.yml
-├── .gitignore
-├── README.md
-├── app.py
+│   ├── database.py              # Schema, upgrades and value rules
+│   ├── records.py               # Reads and writes
+│   └── sample_data.py           # Fictional demo records
+├── tests/                       # Automated tests
+├── Reports/                     # Fictional PDF to try in Document Intelligence
+├── ai_assistant_demo.py         # Developer test page for Gemini
+├── gemini_connection_demo.py    # Developer connection check
+├── .streamlit/config.toml       # Local access only, 25 MB upload limit
+├── .github/workflows/tests.yml
+├── ruff.toml
 ├── requirements.txt
-├── requirements-dev.txt
-└── test_database_context.py
+└── requirements-dev.txt
 ```
 
 The SQLite database and API secrets are maintained locally and are not included in the public repository.
@@ -175,7 +182,8 @@ streamlit run app.py
 
 For a portfolio walkthrough, load the fictional sample data from step 7 first. Keep the Gemini API key configured to use the live Procurement AI Assistant. Other database-backed screens can be explored without a Gemini key.
 
-Generated PDF reports are created from the app's report controls. The `Reports/` folder is not required to launch the application.
+- **Procurement Recommendation:** two of the three sample vendors have unverified ratings on purpose, so tick **Use Synthetic Demo Mode** to see a ranking.
+- **Document Intelligence:** upload `Reports/urbanops_sample_project_procurement_report.pdf`, a fictional document with a quotation table.
 
 ### 9. Run automated tests
 
@@ -183,7 +191,9 @@ Generated PDF reports are created from the app's report controls. The `Reports/`
 python -m pytest -q
 ```
 
-The AI verification regression tests are in `tests/test_ai_verification.py` and `tests/test_verification.py`. Database tests in `test_database_context.py` use an isolated temporary database, so they do not read or modify your local application database. The GitHub Actions workflow runs compilation, database setup, sample-data loading, and the test suite on Python 3.11 and 3.12.
+Run the static checks with `ruff check .`
+
+Every test uses its own temporary database and a fake Gemini, so the tests need no API key and never touch your local data. GitHub Actions runs everything on Python 3.11, 3.12 and 3.14 on Linux and on Python 3.14 on Windows, and also starts the real Streamlit server.
 
 ## Sample Data & Demonstration
 
@@ -193,9 +203,15 @@ All sample organisations, individuals, ratings, and transactions are illustrativ
 
 ## Current Project Status
 
-UrbanOps AI is a portfolio-stage MVP. Its core project, site, procurement, document intelligence, and AI-assisted analysis workflows have been implemented. Automated regression tests cover selected database, document extraction, payment-term, and AI-verification behaviours; the full application has not been independently validated end to end in every environment.
+UrbanOps AI is a portfolio-stage MVP. Automated tests cover the database, every page, the main forms, PDF reading, risk rules, ranking and the checks on AI answers.
 
-The AI verification features use structured and heuristic checks. Narrative ranking checks only verify supported claims that can be linked to one vendor in the same sentence. These checks are not a full natural-language fact checker and do not guarantee that every AI-generated statement is correct.
+### Known limitations
+
+- **AI checks:** they compare rankings, amounts, delivery periods, ratings and quotation references with the records. They are not a full fact checker, so an answer that passes can still contain a wrong statement of another kind.
+- **PDF reading:** only rupee amounts and delivery periods in days or weeks are read, under a heading such as "Vendor Quotations". Unclear rows are listed for manual review. Scanned pages are not read, because there is no OCR.
+- **Risk score:** it adds up review flags for every vendor, so documents with more vendors tend to score higher. It is not a probability of loss.
+- **Access:** there is no login and no user roles. `.streamlit/config.toml` therefore lets only your own computer open the app. Do not put it on a public server with real data.
+- **Records:** projects, sites, RFQs and activity logs cannot be edited in the app. Quotations can be removed and entered again.
 
 The application is not a production procurement approval system. Management decisions require independent review of source documents, vendor credentials, commercial terms, and contractual requirements.
 

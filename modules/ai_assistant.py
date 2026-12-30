@@ -152,3 +152,29 @@ Rules:
 
     except Exception as error:
         raise RuntimeError(f"Unable to generate an AI response: {error}") from error
+
+def validate_quotation_references(answer, context):
+    """Check whether quotation IDs cited by AI exist in the supplied context."""
+    valid_ids = set(re.findall(r"Quotation ID:\s*(\d+)", context or ""))
+    cited_ids = set(re.findall(r"\[Quotation ID:\s*(\d+)\]", answer or ""))
+
+    if not cited_ids:
+        return {
+            "valid": False,
+            "message": "No quotation ID citations found in the AI response."
+        }
+
+    unknown_ids = cited_ids - valid_ids
+    if unknown_ids:
+        return {
+            "valid": False,
+            "message": "Unknown quotation ID(s) cited: " + ", ".join(sorted(unknown_ids))
+        }
+
+    return {
+        "valid": True,
+        "message": (
+            "All cited quotation IDs exist in the selected RFQ context. "
+            "This checks ID existence only, not whether the AI's claims are correct."
+        )
+    }

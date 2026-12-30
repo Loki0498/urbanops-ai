@@ -94,6 +94,20 @@ def initialise_database():
         )
     """)
 
+       # Add vendor rating verification field for existing databases
+    existing_vendor_columns = {
+        row[1] for row in cursor.execute(
+            "PRAGMA table_info(vendors)"
+        ).fetchall()
+    }
+
+    if "rating_verification" not in existing_vendor_columns:
+        cursor.execute("""
+            ALTER TABLE vendors
+            ADD COLUMN rating_verification TEXT
+            NOT NULL DEFAULT 'Pending Verification'
+        """)
+
     # 4. Requests for Quotations (RFQs)
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS rfqs (

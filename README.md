@@ -72,13 +72,13 @@ The application brings together operational data, vendor quotations, procurement
 
 - **Programming:** Python
 - **User Interface:** Streamlit
-- **Data Processing:** Pandas, NumPy
+- **Data Processing:** Pandas
 - **Visualisation:** Plotly
 - **Database:** SQLite
-- **Database Toolkit:** SQLAlchemy
 - **Generative AI:** Google Gemini API (`google-genai`)
 - **PDF Processing:** pypdf
 - **PDF Report Generation:** ReportLab
+- **Testing:** pytest
 - **Development Tools:** Visual Studio Code, Git
 
 ## Project Structure
@@ -89,18 +89,20 @@ urbanops-ai/
 │   ├── ai_assistant.py
 │   └── procurement_data.py
 ├── utils/
-│   └── database.py
+│   ├── database.py
+│   └── sample_data.py
 ├── Reports/
-│   └── urbanops_sample_project_procurement_report.pdf
+├── tests/
+├── .streamlit/
 ├── .gitignore
 ├── README.md
 ├── app.py
 ├── requirements.txt
-├── test_ai_assistant.py
-├── test_database_context.py
-├── test_gemini.py
-├── test_live_procurement_ai.py
-└── verify_database.py
+├── requirements-dev.txt
+├── ai_assistant_demo.py
+├── gemini_connection_demo.py
+├── live_procurement_ai_demo.py
+└── test_database_context.py
 ```
 
 The SQLite database and API secrets are maintained locally and are not included in the public repository.
@@ -128,15 +130,21 @@ Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
 ```
 
-### 4. Install dependencies
+### 4. Install application dependencies
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+```
+
+For development and testing:
+
+```bash
+python -m pip install -r requirements-dev.txt
 ```
 
 ### 5. Configure the Gemini API key
 
-Create a folder named `.streamlit` in the project root, then create a file named `secrets.toml` inside it.
+Create a `.streamlit` folder in the project root and create `secrets.toml` inside it.
 
 Add:
 
@@ -144,12 +152,30 @@ Add:
 GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"
 ```
 
-Keep this file private. Never upload API keys or secrets to GitHub.
+Keep this file private. Never upload API keys to GitHub.
 
-### 6. Run the application
+### 6. Initialise the database
+
+```bash
+python -m utils.database
+```
+
+### 7. Load demonstration data
+
+```bash
+python -m utils.sample_data
+```
+
+### 8. Run the application
 
 ```bash
 streamlit run app.py
+```
+
+### 9. Run automated tests
+
+```bash
+python -m pytest -q
 ```
 
 ## Sample Data & Demonstration

@@ -11,3 +11,5 @@ __pycache__/
 database/*.db
 # Local application backups
 app_*.py
+# Local database backup
+database_before_repair.py

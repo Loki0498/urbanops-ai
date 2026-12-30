@@ -7,6 +7,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.database import initialise_database
+
 from modules.procurement_data import get_available_rfqs, get_rfq_context
 from modules.ai_assistant import (
     generate_procurement_answer,
@@ -27,6 +29,8 @@ st.set_page_config(
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "database" / "urbanops.db"
+
+initialise_database()
 
 
 def extract_project_information(text):

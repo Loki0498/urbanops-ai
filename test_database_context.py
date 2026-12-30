@@ -1,37 +1,28 @@
 
-import streamlit as st
-
 from modules.procurement_data import (
     get_available_rfqs,
     get_rfq_context
 )
 
-st.title("UrbanOps AI - Database Connection Test")
 
-try:
+def test_get_available_rfqs_returns_records():
+    rfqs = get_available_rfqs()
+
+    assert isinstance(rfqs, list)
+
+    if rfqs:
+        assert "rfq_id" in rfqs[0]
+        assert "description" in rfqs[0]
+        assert "project_name" in rfqs[0]
+
+
+def test_get_rfq_context_returns_vendor_information():
     rfqs = get_available_rfqs()
 
     if not rfqs:
-        st.warning("No RFQs found in the database.")
+        return
 
-    else:
-        options = {
-            f"RFQ {r['rfq_id']} - {r['description']}": r["rfq_id"]
-            for r in rfqs
-        }
+    context = get_rfq_context(rfqs[0]["rfq_id"])
 
-        selected = st.selectbox(
-            "Select a Request for Quotation",
-            list(options.keys())
-        )
-
-        if st.button("Retrieve Procurement Data"):
-            context = get_rfq_context(options[selected])
-
-            st.success("Database retrieval successful!")
-            st.subheader("Retrieved Procurement Information")
-            st.text(context)
-
-except Exception as error:
-    st.error("Database retrieval failed.")
-    st.exception(error)
+    assert isinstance(context, str)
+    assert "Vendor Quotations" in context

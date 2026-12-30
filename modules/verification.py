@@ -7,12 +7,15 @@ reviewing source documents or for semantic fact checking.
 """
 import re
 
+from modules.payment_terms import payment_schedule
+
 _NOT_RECORDED = {"", "not recorded", "unknown", "none"}
 
 _NUMBER = r"\d[\d,]*(?:\.\d+)?"
 _SCALE = r"(?:\s*(lakhs?|lacs?|crores?|cr|thousand|k)\b)?"
 _MONEY = re.compile(
-    rf"(?:INR|₹|\bRs\b)\s*({_NUMBER}){_SCALE}|({_NUMBER}){_SCALE}\s*(?:rupees|INR)\b",
+    rf"(?:INR|₹|\bRs\b)\s*({_NUMBER}){_SCALE}|({_NUMBER}){_SCALE}\s*(?:rupees|INR)\b|"
+    rf"({_NUMBER})\s*(lakhs?|lacs?|crores?)\b",
     re.IGNORECASE,
 )
 _SCALES = {"l": 100_000, "c": 10_000_000, "t": 1_000, "k": 1_000}
@@ -38,7 +41,7 @@ _ORDINAL = r"(?<!second[- ])(?<!third[- ])(?<!next[- ])"
 _NOT_PRICE = r"(?!\W+(?:\w+\W+)?(?:rat(?:ing|ed)|risk|deliver|lead|score))"
 _RANKINGS = [
     ("Lowest-priced vendor", "amount", min,
-     rf"{_ORDINAL}\blowest\b{_NOT_PRICE}|\bcheapest\b|\bleast expensive\b|"
+     rf"{_ORDINAL}\blowest\b{_NOT_PRICE}|\bcheapest\b|\bleast expensive\b|\bbest price\b|"
      r"\bmost (?:affordable|economical)\b"),
     ("Highest-priced vendor", "amount", max,
      rf"{_ORDINAL}\bhighest\b{_NOT_PRICE}|\bmost expensive\b|\bcostliest\b"),
@@ -47,6 +50,41 @@ _RANKINGS = [
     ("Highest-rated vendor", "rating", max,
      rf"{_ORDINAL}\b(?:highest|best|top)[- ]rated\b|{_ORDINAL}\bhighest (?:\w+ )?rating\b"),
 ]
+_COMPARISONS = [
+    # (claim, field, +1 when the subject should be higher or -1 when lower, wording)
+    ("Cheaper than", "amount", -1,
+     r"\bcheaper\b|\bless (?:expensive|costly)\b|\bmore (?:affordable|economical)\b|"
+     r"\blower[- ](?:priced|cost|price|quotation|quote|bid|amount)\b"),
+    ("More expensive than", "amount", 1,
+     r"\bmore (?:expensive|costly)\b|\bcostlier\b|\bpricier\b|\bless affordable\b|"
+     r"\bhigher[- ](?:priced|cost|price|quotation|quote|bid|amount)\b"),
+    ("Faster than", "delivery", -1, r"\b(?:faster|quicker|sooner|earlier|shorter)\b"),
+    ("Slower than", "delivery", 1, r"\b(?:slower|later|longer)\b"),
+    ("Better rated than", "rating", 1, r"\b(?:higher|better)[- ]rat(?:ed|ing)\b"),
+    ("Lower rated than", "rating", -1, r"\b(?:lower|worse)[- ]rat(?:ed|ing)\b"),
+]
+_ADVANCE = re.compile(
+    r"\b(?:(\d{1,3})\s*(?:%|per\s?cent)|(full))\s+(?:payment\s+)?(?:in\s+|as\s+)?(?:advance|upfront)\b",
+    re.IGNORECASE,
+)
+_CREDIT = re.compile(r"\b(\d+)[\s-]*days?(?:'|’)?\s+(?:of\s+)?credit\b", re.IGNORECASE)
+# Suggestions such as "negotiate a 50% advance" are not claims about the records.
+_SUGGESTION = re.compile(
+    r"\b(?:negotiat\w*|request\w*|ask|should|could|consider\w*|reduc\w*|instead|try|seek|"
+    r"propos\w*|prefer\w*|convert\w*|if|avoid\w*|recommend\w*|suggest\w*)\b", re.IGNORECASE,
+)
+_NUMBER_WORDS = {
+    word: str(number) for number, word in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen twenty".split(), start=1)
+}
+_SPELLED_PERIOD = re.compile(
+    r"\b(" + "|".join(_NUMBER_WORDS) + r")(?=[\s-]+(?:day|week)s?\b)", re.IGNORECASE
+)
+_AFTER_SHORT_NAME = (
+    r"(?=['’]s\b|\s*:|\s+(?:is|was|has|had|quoted?|quotes|offers?|offered|costs?|charges?|delivers?|"
+    r"can|will|provides?|requires?|submitted|needs?|asks?|bid|remains)\b)"
+)
 
 
 def _field(block, label):
@@ -85,6 +123,14 @@ def _mentions(text, records):
         for match in re.finditer(pattern, masked, re.IGNORECASE):
             found.append((match.start(), record))
         masked = re.sub(pattern, lambda m: "\0" * len(m.group(0)), masked, flags=re.IGNORECASE)
+
+    # Answers often shorten "Metro Civil Supplies" to "Metro". Accept the first
+    # word only when it belongs to one vendor and is used like a name.
+    first_words = [record["vendor"].split()[0] for record in records]
+    for record, word in zip(records, first_words, strict=True):
+        if len(word) >= 3 and first_words.count(word) == 1:
+            short = rf"(?<!\w){re.escape(word)}{_AFTER_SHORT_NAME}|(?<=\bthan ){re.escape(word)}(?!\w)"
+            found += [(match.start(), record) for match in re.finditer(short, masked)]
     return sorted(found, key=lambda item: item[0])
 
 
@@ -99,6 +145,7 @@ def _sentences(answer):
     """Yield readable sentences, leaving out the structured validation lines."""
     text = re.sub(r"[*_`]+", "", answer or "")
     text = re.sub(r"\bRs\.\s*", "Rs ", text, flags=re.IGNORECASE)
+    text = _SPELLED_PERIOD.sub(lambda m: _NUMBER_WORDS[m.group(1).lower()], text)
     for line in text.splitlines():
         line = line.strip()
         if not line or re.search(r"Quotation ID:\s*\d+\s*\|", line, re.IGNORECASE):
@@ -124,7 +171,17 @@ def _clauses(sentence, records):
                 clauses.append(before)
                 start = joint.end()
         clauses.append(part[start:])
-    return [clause.strip() for clause in clauses if clause.strip()]
+
+    # "A is the fastest but the most expensive": the second half is still about A.
+    linked, subject = [], None
+    for clause in (clause.strip() for clause in clauses if clause.strip()):
+        named = _named(clause, records)
+        if named:
+            subject = named[0]["vendor"] if len(named) == 1 else None
+        elif subject:
+            clause = f"{subject}: {clause}"
+        linked.append(clause)
+    return linked
 
 
 def verify_quotation_facts(answer, context):
@@ -175,6 +232,20 @@ def _check(claim, expected, statement, passed):
             "result": "Verified" if passed else "Not verified", "passed": bool(passed)}
 
 
+def _ranked_vendors(clause, match, records):
+    """Return the vendors that a ranking word describes, or [] if it is unclear."""
+    named = _named(clause, records)
+    mentions = _mentions(clause, records)
+    before = [r for start, r in mentions if start < match.start()]
+    after = [start for start, _ in mentions if start >= match.end()]
+    if len(named) > 1 and before and after:
+        # "A is the lowest, INR 10,000 lower than B" ranks A, not B.
+        between = clause[match.end():after[0]]
+        if re.search(r"\b(?:than|compared|versus|vs|against|over|above|below)\b", between, re.IGNORECASE):
+            named = list({r["quotation_id"]: r for r in before}.values())
+    return named if len(named) == 1 else []
+
+
 def _ranking_checks(clause, records):
     checks = []
     named = _named(clause, records)
@@ -190,8 +261,76 @@ def _ranking_checks(clause, records):
             continue
         winners = {r["vendor"] for r in records if r[field] == selector(values)}
         negated = _NEGATION_BEFORE.search(clause[:match.start()]) is not None
-        passed = len(named) == 1 and (named[0]["vendor"] in winners) != negated
+        ranked = _ranked_vendors(clause, match, records)
+        passed = bool(ranked) and (ranked[0]["vendor"] in winners) != negated
         checks.append(_check(label, ", ".join(sorted(winners)), clause, passed))
+    return checks
+
+
+def _comparison_checks(clause, records):
+    """Check statements such as "A is cheaper and faster than B"."""
+    checks = []
+    reversed_order = re.fullmatch(
+        r"(?:compared (?:with|to)|relative to|versus) ([^,]+), (.+?)[.!]?", clause, re.IGNORECASE
+    )
+    if reversed_order and not re.search(r"\bthan\b", clause, re.IGNORECASE):
+        clause = f"{reversed_order.group(2)} than {reversed_order.group(1)}"
+    for than in re.finditer(r"\bthan\b", clause, re.IGNORECASE):
+        before, after = clause[:than.start()], clause[than.end():]
+        mentions = _mentions(clause, records)
+        subjects = list({r["quotation_id"]: r for start, r in mentions if start < than.start()}.values())
+        objects = [r for start, r in mentions if start > than.start()]
+        if len(subjects) != 1:
+            continue
+        subject = subjects[0]
+        if not objects and re.match(r"\s+(?:(?:all|any|the|both|every)\s+)*(?:others?|rest|competitors?)\b", after, re.IGNORECASE):
+            objects = [r for r in records if r is not subject]
+        if not objects:
+            continue
+        for label, field, direction, wording in _COMPARISONS:
+            match = re.search(wording, before, re.IGNORECASE)
+            if not match:
+                continue
+            compared = [subject, *objects]
+            if any(r[field] is None for r in compared):
+                passed = False
+            else:
+                true = all((subject[field] - r[field]) * direction > 0 for r in objects)
+                passed = true != bool(_NEGATION_BEFORE.search(before[:match.start()]))
+            expected = ", ".join(f"{r['vendor']}: {r[field]}" for r in compared)
+            checks.append(_check(f"{subject['vendor']}: {label.lower()}", expected, clause, passed))
+    return checks
+
+
+def _recorded_advance(terms):
+    """Return the recorded advance share, or None when it is not clear."""
+    schedule = payment_schedule(terms)
+    if schedule:
+        return sum(percent for percent, words, _ in schedule if "advance" in words)
+    stated = _ADVANCE.search(terms or "")
+    if stated:
+        return float(stated.group(1) or 100)
+    return 0 if _CREDIT.search(terms or "") else None
+
+
+def _payment_checks(clause, records):
+    """Check stated advance percentages and credit periods."""
+    mentions = _mentions(clause, records)
+    if not mentions or _SUGGESTION.search(clause):
+        return []
+    checks = []
+    for pattern, name in ((_ADVANCE, "advance payment"), (_CREDIT, "credit period")):
+        for match in pattern.finditer(clause):
+            owner = _owner(match.start(), mentions)
+            if owner is None:
+                continue
+            terms = owner["payment"] or ""
+            if name == "advance payment":
+                true = _recorded_advance(terms) == float(match.group(1) or 100)
+            else:
+                true = match.group(1) in _CREDIT.findall(terms)
+            passed = true != bool(_NEGATION_BEFORE.search(clause[:match.start()]))
+            checks.append(_check(f"{owner['vendor']} {name}", owner["payment"], clause, passed))
     return checks
 
 
@@ -248,21 +387,23 @@ def cited_quotation_ids(text):
 
 
 def verify_narrative_claims(answer, context):
-    """Check rankings, rating status and citations, accepting tied winners."""
+    """Check rankings, comparisons, payment terms, rating status and citations."""
     records = _records(context)
     if not records:
         return [{"claim": "Database records", "expected": "Vendor quotation records", "result": "Could not verify", "passed": False}]
-    rankings, statuses, citations = [], [], []
+    rankings, comparisons, payments, statuses, citations = [], [], [], [], []
     for sentence in _sentences(answer):
         for clause in _clauses(sentence, records):
             rankings += _ranking_checks(clause, records)
+            comparisons += _comparison_checks(clause, records)
+            payments += _payment_checks(clause, records)
             statuses += _status_checks(clause, records)
         citations += _citation_checks(sentence, records)
-    return rankings + statuses + citations or [{"claim": "Narrative claims", "expected": "A supported ranking or rating-status statement", "result": "No supported claim detected; nothing was verified", "passed": False}]
+    return rankings + comparisons + payments + statuses + citations or [{"claim": "Narrative claims", "expected": "A supported ranking or rating-status statement", "result": "No supported claim detected; nothing was verified", "passed": False}]
 
 
 def _money(match):
-    number, scale = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    number, scale = next(match.group(i, i + 1) for i in (1, 3, 5) if match.group(i))
     factor = _SCALES[scale[0].lower()] if scale else 1
     return float(number.replace(",", "")) * factor
 
@@ -349,7 +490,7 @@ def run_all_checks(answer, context):
     summary = {
         "Quotation IDs cited exist": bool(cited) and not unknown,
         "Structured quotation data matches": all(r["overall_match"] for r in facts),
-        "Rankings, rating status and citations": all(r["passed"] for r in narrative),
+        "Rankings, comparisons, payment terms, rating status and citations": all(r["passed"] for r in narrative),
         "Prices, delivery times and ratings": all(r["passed"] for r in numerical),
     }
     return {"summary": summary, "passed": all(summary.values()),

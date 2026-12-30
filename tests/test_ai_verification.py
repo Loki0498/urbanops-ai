@@ -1,6 +1,6 @@
 import pytest
 
-from modules.ai_assistant import verify_narrative_claims
+from modules.verification import verify_narrative_claims
 
 
 CONTEXT = """

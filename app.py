@@ -2706,6 +2706,9 @@ elif page == "Procurement AI Assistant":
                                 f"Could not generate the AI PDF report: {report_error}"
                             )
 
+    except Exception as error:
+        st.error(f"Could not retrieve procurement records: {error}")
+
 
 elif page == "Document Intelligence":
 

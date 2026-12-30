@@ -207,7 +207,7 @@ UrbanOps AI is a portfolio-stage MVP. Automated tests cover the database, every 
 
 ### Known limitations
 
-- **AI checks:** they compare rankings, amounts, delivery periods, ratings and quotation references with the records. They are not a full fact checker, so an answer that passes can still contain a wrong statement of another kind.
+- **AI checks:** they compare rankings, "cheaper than" style comparisons, amounts, delivery periods, payment terms, ratings and quotation references with the records. They are not a full fact checker, so an answer that passes can still contain a wrong statement in wording they do not recognise, for example "A beats B on price".
 - **PDF reading:** only rupee amounts and delivery periods in days or weeks are read, under a heading such as "Vendor Quotations". Unclear rows are listed for manual review. Scanned pages are not read, because there is no OCR.
 - **Risk score:** it adds up review flags for every vendor, so documents with more vendors tend to score higher. It is not a probability of loss.
 - **Access:** there is no login and no user roles. `.streamlit/config.toml` therefore lets only your own computer open the app. Do not put it on a public server with real data.

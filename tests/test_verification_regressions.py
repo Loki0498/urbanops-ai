@@ -68,6 +68,28 @@ def detected(answer):
     "Metro Civil Supplies is rated 4.9.",
     "ABC Construction Supplies quoted INR 250,000 [Quotation ID: 3].",
     "ABC Construction Supplies quoted INR 250,000 [Quotation IDs: 1, 3].",
+    "Pune BuildMart is cheaper than Metro Civil Supplies.",
+    "Pune BuildMart is faster and cheaper than Metro Civil Supplies.",
+    "Metro Civil Supplies is faster than Pune BuildMart.",
+    "Metro Civil Supplies is not cheaper than Pune BuildMart.",
+    "ABC Construction Supplies is cheaper than all other vendors.",
+    "Pune BuildMart is higher rated than Metro Civil Supplies.",
+    "Pune BuildMart requires 100% advance.",
+    "ABC Construction Supplies requires full payment in advance.",
+    "Metro Civil Supplies does not require 100% advance.",
+    "Metro Civil Supplies offers 30 days credit.",
+    "Pune BuildMart offers 45 days credit.",
+    "| Pune BuildMart | 100% Advance |",
+    "Metro: INR 265,000.",
+    "Compared with Metro Civil Supplies, Pune BuildMart is cheaper.",
+    "Compared with Metro Civil Supplies, the cheapest is Pune BuildMart.",
+    "Pune BuildMart has the best price.",
+    "Pune BuildMart is the lowest, INR 25,000 lower than Metro Civil Supplies.",
+    "Metro Civil Supplies is the cheapest but the fastest.",
+    "Metro quoted INR 265,000.",
+    "Metro's delivery takes 5 days.",
+    "Metro Civil Supplies quoted 2.65 lakh.",
+    "Metro Civil Supplies will deliver within twelve weeks.",
 ])
 def test_false_or_unsupported_claim_is_flagged(claim):
     rows = detected(claim)
@@ -87,6 +109,22 @@ def test_false_or_unsupported_claim_is_flagged(claim):
     "Metro Civil Supplies is Pending Verification.",
     "Metro Civil Supplies has not been verified.",
     "ABC Construction Supplies has a Verified rating.",
+    "Metro Civil Supplies is cheaper than Pune BuildMart.",
+    "Pune BuildMart is faster than Metro Civil Supplies.",
+    "Pune BuildMart is not cheaper than Metro.",
+    "Metro Civil Supplies is cheaper than all other vendors.",
+    "Metro Civil Supplies requires 100% advance.",
+    "ABC Construction Supplies requires 50% advance and the balance on delivery.",
+    "Pune BuildMart does not require 100% advance.",
+    "Pune BuildMart offers 30 days credit.",
+    "Metro quoted INR 240,000.",
+    "Metro is the cheapest.",
+    "Compared with Pune BuildMart, Metro Civil Supplies is cheaper.",
+    "Metro Civil Supplies is the lowest, INR 10,000 lower than ABC Construction Supplies.",
+    "Pune BuildMart is the fastest at 5 days but the most expensive at INR 265,000.",
+    "Metro Civil Supplies quoted 2.4 lakh.",
+    "ABC Construction Supplies delivers in seven days.",
+    "ABC Construction Supplies delivers in 1 week.",
 ])
 def test_true_claim_passes(claim):
     rows = detected(claim)
@@ -96,10 +134,11 @@ def test_true_claim_passes(claim):
 
 @pytest.mark.parametrize("text", [
     "The rating of Metro Civil Supplies should be verified before any order.",
-    "Pune BuildMart offers 30 days credit.",
+    "Negotiate with Metro Civil Supplies for a 50% advance.",
+    "The site in Pune needs 500 bags of cement.",
     "Metro Civil Supplies received a rating from the project team.",
 ])
-def test_advice_and_credit_terms_are_not_treated_as_claims(text):
+def test_advice_is_not_treated_as_a_claim(text):
     assert detected(text) == []
 
 
@@ -134,3 +173,21 @@ def test_all_checks_pass_for_a_correct_answer_and_fail_for_a_swapped_one():
 @pytest.mark.parametrize("answer", ["", None, "No figures here.", "[Quotation ID: 99]"])
 def test_nothing_to_verify_never_passes(answer):
     assert run_all_checks(answer, CONTEXT)["passed"] is False
+
+
+def test_realistic_correct_answer_passes_every_check():
+    answer = """## 1. Direct answer
+Metro Civil Supplies is the lowest-priced vendor at ₹2,40,000 [Quotation ID: 3], INR 10,000 lower than ABC Construction Supplies [Quotation ID: 1].
+
+## 2. Comparison
+- ABC Construction Supplies quoted INR 250,000 with delivery in 7 days [Quotation ID: 1].
+- Pune BuildMart is the fastest at 5 days but the most expensive at INR 265,000 [Quotation ID: 2].
+| Vendor | Amount | Delivery | Terms |
+|---|---|---|---|
+| Metro Civil Supplies | 240,000 | 12 days | 100% Advance |
+
+## 3. Risks
+Metro Civil Supplies requires 100% advance, so consider a bank guarantee.
+""" + STRUCTURED
+    result = run_all_checks(answer, CONTEXT)
+    assert result["passed"] is True, result

@@ -2,6 +2,7 @@
 import io
 
 import pytest
+import streamlit as st
 from pypdf import PdfReader
 
 from modules import ai_assistant
@@ -160,3 +161,9 @@ def test_report_for_a_correct_answer_says_checks_passed():
     text = pdf_text(generate_ai_procurement_report_pdf(1, "Q ₹", context, GOOD + "\n₹5", run_all_checks(GOOD, context)))
     assert "Automatic checks: passed" in text and "FAILED" not in text
     assert "INR 5" in text
+
+
+def test_tests_cannot_use_a_saved_key_or_reach_gemini():
+    assert "GEMINI_API_KEY" not in st.secrets
+    with pytest.raises(AssertionError, match="real Gemini"):
+        ai_assistant.genai.Client(api_key="key")

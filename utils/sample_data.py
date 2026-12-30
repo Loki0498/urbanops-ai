@@ -37,7 +37,7 @@ def load_sample_data():
             WHERE project_name = ?
         """, ("Pune Smart Infrastructure Demo",)).fetchone()[0]
 
-                # 2. Site - add only if the project has no site
+        # 2. Site - add only if the project has no site
         cursor.execute("""
             INSERT INTO sites (
                 project_id, site_name, address,
@@ -141,7 +141,6 @@ def load_sample_data():
             ))
 
         connection.commit()
-        print("UrbanOps fictional sample data loaded successfully.")
 
     finally:
         connection.close()
@@ -149,3 +148,4 @@ def load_sample_data():
 
 if __name__ == "__main__":
     load_sample_data()
+    print("UrbanOps fictional sample data loaded successfully.")

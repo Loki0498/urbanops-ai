@@ -6,7 +6,23 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.database import get_connection, initialise_database
+from utils.database import initialise_database
+from utils.records import (
+    add_project,
+    add_quotation,
+    add_rfq,
+    add_site,
+    add_site_log,
+    add_vendor,
+    delete_project,
+    load_projects,
+    load_quotations,
+    load_rfqs,
+    load_site_logs,
+    load_sites,
+    load_vendors,
+    set_rating_verification,
+)
 
 from modules.procurement_data import get_available_rfqs, get_rfq_context
 from modules.ai_assistant import (
@@ -39,382 +55,8 @@ st.set_page_config(
     layout="wide"
 )
 
-initialise_database()
+database_warnings = initialise_database()
 
-
-# ---------------------------------
-# DATABASE FUNCTIONS
-# ---------------------------------
-def load_projects():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        "SELECT * FROM projects ORDER BY project_id DESC",
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_project(
-    project_name,
-    location,
-    project_type,
-    approved_budget,
-    status,
-    start_date,
-    end_date
-):
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO projects (
-            project_name,
-            location,
-            project_type,
-            approved_budget,
-            status,
-            start_date,
-            end_date
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            project_name,
-            location,
-            project_type,
-            approved_budget,
-            status,
-            str(start_date),
-            str(end_date)
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-
-def delete_project(project_id):
-    connection = get_connection()
-
-    try:
-        connection.execute(
-            "DELETE FROM projects WHERE project_id = ?",
-            (project_id,)
-        )
-
-        connection.commit()
-        return True
-
-    except sqlite3.IntegrityError:
-        connection.rollback()
-        return False
-
-    finally:
-        connection.close()
-def load_sites():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        """
-        SELECT
-            sites.*,
-            projects.project_name
-        FROM sites
-        JOIN projects
-        ON sites.project_id = projects.project_id
-        ORDER BY sites.site_id DESC
-        """,
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_site(project_id, site_name, address, site_manager,
-             status, start_date, expected_end_date):
-
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO sites (
-            project_id, site_name, address, site_manager,
-            status, start_date, expected_end_date
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            project_id, site_name, address, site_manager,
-            status, str(start_date), str(expected_end_date)
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-def load_site_logs():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        """
-        SELECT
-            site_logs.*,
-            sites.site_name,
-            projects.project_name
-        FROM site_logs
-        JOIN sites ON site_logs.site_id = sites.site_id
-        JOIN projects ON sites.project_id = projects.project_id
-        ORDER BY site_logs.log_date DESC, site_logs.log_id DESC
-        """,
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_site_log(
-    site_id,
-    log_date,
-    activity,
-    workers,
-    planned_progress,
-    actual_progress,
-    delay_days,
-    safety_observation
-):
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO site_logs (
-            site_id,
-            log_date,
-            activity,
-            workers,
-            planned_progress,
-            actual_progress,
-            delay_days,
-            safety_observation
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            site_id,
-            str(log_date),
-            activity,
-            workers,
-            planned_progress,
-            actual_progress,
-            delay_days,
-            safety_observation
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-def load_vendors():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        "SELECT * FROM vendors ORDER BY vendor_id DESC",
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_vendor(
-    vendor_name,
-    category,
-    location,
-    rating,
-    contact_email,
-    status
-):
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO vendors (
-            vendor_name,
-            category,
-            location,
-            rating,
-            contact_email,
-            status
-        )
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (
-            vendor_name,
-            category,
-            location,
-            rating,
-            contact_email,
-            status
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-def load_rfqs():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        """
-        SELECT
-            rfqs.*,
-            projects.project_name
-        FROM rfqs
-        JOIN projects
-        ON rfqs.project_id = projects.project_id
-        ORDER BY rfqs.rfq_id DESC
-        """,
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_rfq(project_id, description, request_date, status):
-
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO rfqs (
-            project_id,
-            description,
-            request_date,
-            status
-        )
-        VALUES (?, ?, ?, ?)
-        """,
-        (
-            project_id,
-            description,
-            str(request_date),
-            status
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-
-def load_quotations():
-    connection = get_connection()
-
-    df = pd.read_sql_query(
-        """
-        SELECT
-            quotations.*,
-            rfqs.description AS rfq_description,
-            vendors.vendor_name,
-            vendors.rating AS vendor_rating,
-            vendors.rating_verification
-        FROM quotations
-        JOIN rfqs
-            ON quotations.rfq_id = rfqs.rfq_id
-        JOIN vendors
-            ON quotations.vendor_id = vendors.vendor_id
-        ORDER BY quotations.quotation_id DESC
-        """,
-        connection
-    )
-
-    connection.close()
-    return df
-
-
-def add_quotation(
-    rfq_id,
-    vendor_id,
-    total_amount,
-    delivery_days,
-    payment_terms
-):
-    connection = get_connection()
-
-    connection.execute(
-        """
-        INSERT INTO quotations (
-            rfq_id,
-            vendor_id,
-            total_amount,
-            delivery_days,
-            payment_terms
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            rfq_id,
-            vendor_id,
-            total_amount,
-            delivery_days,
-            payment_terms
-        )
-    )
-
-    connection.commit()
-    connection.close()
-def save_extracted_quotation(
-    rfq_id,
-    vendor_id,
-    total_amount,
-    delivery_days,
-    payment_terms
-):
-
-    connection = get_connection()
-
-    existing = connection.execute(
-        """
-        SELECT quotation_id
-        FROM quotations
-        WHERE rfq_id = ?
-        AND vendor_id = ?
-        """,
-        (rfq_id, vendor_id)
-    ).fetchone()
-
-    if existing:
-        connection.close()
-        return False
-
-    connection.execute(
-        """
-        INSERT INTO quotations (
-            rfq_id,
-            vendor_id,
-            total_amount,
-            delivery_days,
-            payment_terms
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            rfq_id,
-            vendor_id,
-            total_amount,
-            delivery_days,
-            payment_terms
-        )
-    )
-
-    connection.commit()
-    connection.close()
-
-    return True
 # ---------------------------------
 # APPLICATION HEADER
 # ---------------------------------
@@ -465,6 +107,9 @@ page = st.sidebar.radio(
 # ---------------------------------
 # LOAD PROJECT DATA
 # ---------------------------------
+
+for database_warning in database_warnings:
+    st.sidebar.warning(f"{database_warning} Review these records. Nothing was deleted.")
 
 projects = load_projects()
 
@@ -586,6 +231,7 @@ elif page == "Register Project":
         approved_budget = st.number_input(
             "Approved Budget (₹)",
             min_value=1.0,
+            max_value=1e14,
             value=1000000.0,
             step=100000.0
         )
@@ -627,42 +273,23 @@ elif page == "Register Project":
                 )
 
             else:
-                connection = get_connection()
-
-                try:
-                    existing_project = connection.execute(
-                        """
-                        SELECT project_id
-                        FROM projects
-                        WHERE LOWER(TRIM(project_name)) = LOWER(TRIM(?))
-                        AND LOWER(TRIM(location)) = LOWER(TRIM(?))
-                        """,
-                        (project_name.strip(), location.strip())
-                    ).fetchone()
-
-                finally:
-                    connection.close()
-
-                if existing_project:
-                    st.warning(
-                        "A project with this name and location "
-                        "already exists. Please check Project Records."
-                    )
-
-                else:
-                    add_project(
-                        project_name.strip(),
-                        location.strip(),
-                        project_type,
-                        approved_budget,
-                        status,
-                        start_date,
-                        end_date
-                    )
-
+                if add_project(
+                    project_name.strip(),
+                    location.strip(),
+                    project_type,
+                    approved_budget,
+                    status,
+                    start_date,
+                    end_date
+                ):
                     st.success(
                         f"Project '{project_name.strip()}' "
                         "registered successfully!"
+                    )
+                else:
+                    st.warning(
+                        "A project with this name and location "
+                        "already exists. Please check Project Records."
                     )
 
 # ---------------------------------
@@ -706,7 +333,7 @@ elif page == "Project Records":
                     st.rerun()
                 else:
                     st.error(
-                        "This project has linked sites or RFQs. "
+                        "This project has linked sites, RFQs or expenses. "
                         "Deletion was blocked to protect related records. "
                         "No data was deleted."
                     )
@@ -781,45 +408,24 @@ elif page == "Register Site":
                     )
 
                 else:
-                    connection = get_connection()
-
-                    try:
-                        existing_site = connection.execute(
-                            """
-                            SELECT site_id
-                            FROM sites
-                            WHERE project_id = ?
-                            AND LOWER(TRIM(site_name)) = LOWER(TRIM(?))
-                            """,
-                            (selected_project, site_name.strip())
-                        ).fetchone()
-
-                    finally:
-                        connection.close()
-
-                    if existing_site:
-                        st.warning(
-                            "A site with this name already exists "
-                            "under the selected project."
-                        )
-
-                    else:
-                        add_site(
-                            selected_project,
-                            site_name.strip(),
-                            address.strip(),
-                            site_manager.strip(),
-                            status,
-                            start_date,
-                            expected_end_date
-                        )
-
+                    if add_site(
+                        selected_project,
+                        site_name.strip(),
+                        address.strip(),
+                        site_manager.strip(),
+                        status,
+                        start_date,
+                        expected_end_date
+                    ):
                         st.success(
                             f"Site '{site_name.strip()}' "
                             "registered successfully!"
                         )
-
-
+                    else:
+                        st.warning(
+                            "A site with this name already exists "
+                            "under the selected project."
+                        )
 
 # ---------------------------------
 # SITE RECORDS
@@ -894,6 +500,7 @@ elif page == "Site Activity":
             workers = st.number_input(
                 "Number of Workers",
                 min_value=0,
+                max_value=100000,
                 value=10,
                 step=1
             )
@@ -917,6 +524,7 @@ elif page == "Site Activity":
             delay_days = st.number_input(
                 "Delay (Days)",
                 min_value=0,
+                max_value=36500,
                 value=0,
                 step=1
             )
@@ -935,6 +543,9 @@ elif page == "Site Activity":
 
                 if not activity.strip():
                     st.error("Please enter an activity description.")
+
+                elif log_date > date.today():
+                    st.error("Activity date cannot be in the future.")
 
                 else:
                     add_site_log(
@@ -1125,41 +736,22 @@ elif page == "Register Vendor":
                 st.error("Please enter a valid email address.")
 
             else:
-                connection = get_connection()
-
-                try:
-                    existing_vendor = connection.execute(
-                        """
-                        SELECT vendor_id
-                        FROM vendors
-                        WHERE LOWER(TRIM(vendor_name)) =
-                              LOWER(TRIM(?))
-                        """,
-                        (vendor_name.strip(),)
-                    ).fetchone()
-
-                finally:
-                    connection.close()
-
-                if existing_vendor:
-                    st.warning(
-                        "A vendor with this name already exists. "
-                        "Please check Vendor Records."
-                    )
-
-                else:
-                    add_vendor(
-                        vendor_name.strip(),
-                        category,
-                        location.strip(),
-                        rating,
-                        contact_email.strip(),
-                        status
-                    )
-
+                if add_vendor(
+                    vendor_name.strip(),
+                    category,
+                    location.strip(),
+                    rating,
+                    contact_email.strip(),
+                    status
+                ):
                     st.success(
                         f"Vendor '{vendor_name.strip()}' "
                         "registered successfully!"
+                    )
+                else:
+                    st.warning(
+                        "A vendor with this name already exists. "
+                        "Please check Vendor Records."
                     )
 
 # ---------------------------------
@@ -1222,20 +814,7 @@ elif page == "Vendor Records":
                 f"Save status for {vendor['vendor_name']}",
                 key=f"save_verification_{vendor['vendor_id']}"
             ):
-                connection = get_connection()
-
-                connection.execute(
-                    """
-                    UPDATE vendors
-                    SET rating_verification = ?
-                    WHERE vendor_id = ?
-                    """,
-                    (selected_status, int(vendor["vendor_id"]))
-                )
-
-                connection.commit()
-                connection.close()
-
+                set_rating_verification(int(vendor["vendor_id"]), selected_status)
                 st.success("Verification status updated.")
                 st.rerun()
 
@@ -1299,38 +878,18 @@ elif page == "Create RFQ":
                     )
 
                 else:
-                    connection = get_connection()
-
-                    try:
-                        existing_rfq = connection.execute(
-                            """
-                            SELECT rfq_id
-                            FROM rfqs
-                            WHERE project_id = ?
-                            AND LOWER(TRIM(description)) = LOWER(TRIM(?))
-                            """,
-                            (selected_project, description.strip())
-                        ).fetchone()
-
-                    finally:
-                        connection.close()
-
-                    if existing_rfq:
+                    if add_rfq(
+                        selected_project,
+                        description.strip(),
+                        request_date,
+                        status
+                    ):
+                        st.success("RFQ created successfully!")
+                    else:
                         st.warning(
                             "An RFQ with these requirements already exists "
                             "under the selected project."
                         )
-
-                    else:
-                        add_rfq(
-                            selected_project,
-                            description.strip(),
-                            request_date,
-                            status
-                        )
-
-                        st.success("RFQ created successfully!")
-
 
 # ---------------------------------
 # RFQ RECORDS
@@ -1405,7 +964,8 @@ elif page == "Enter Vendor Quotation":
 
             total_amount = st.number_input(
                 "Total Quotation Amount (₹)",
-                min_value=0.0,
+                min_value=1.0,
+                max_value=1e12,
                 value=100000.0,
                 step=5000.0
             )
@@ -1413,6 +973,7 @@ elif page == "Enter Vendor Quotation":
             delivery_days = st.number_input(
                 "Delivery Time (Days)",
                 min_value=1,
+                max_value=36500,
                 value=7,
                 step=1
             )
@@ -1450,41 +1011,21 @@ elif page == "Enter Vendor Quotation":
                     st.error("Please select payment terms.")
 
                 else:
-                    connection = get_connection()
-
-                    try:
-                        existing_quotation = connection.execute(
-                            """
-                            SELECT quotation_id
-                            FROM quotations
-                            WHERE rfq_id = ?
-                            AND vendor_id = ?
-                            """,
-                            (selected_rfq, selected_vendor)
-                        ).fetchone()
-
-                    finally:
-                        connection.close()
-
-                    if existing_quotation:
+                    if add_quotation(
+                        selected_rfq,
+                        selected_vendor,
+                        total_amount,
+                        delivery_days,
+                        payment_terms
+                    ):
+                        st.success(
+                            "Vendor quotation saved successfully!"
+                        )
+                    else:
                         st.warning(
                             "This vendor has already submitted "
                             "a quotation for this RFQ."
                         )
-
-                    else:
-                        add_quotation(
-                            selected_rfq,
-                            selected_vendor,
-                            total_amount,
-                            delivery_days,
-                            payment_terms
-                        )
-
-                        st.success(
-                            "Vendor quotation saved successfully!"
-                        )
-
 
 # ---------------------------------
 # QUOTATION RECORDS
@@ -2426,7 +1967,7 @@ elif page == "Document Intelligence":
                                 ):
 
                                     try:
-                                        saved = save_extracted_quotation(
+                                        saved = add_quotation(
                                             selected_rfq,
                                             vendor_id,
                                             quotation["Quotation Amount (INR)"],
@@ -2442,7 +1983,7 @@ elif page == "Document Intelligence":
                                                 "exists for this RFQ and vendor"
                                             )
 
-                                    except Exception as error:
+                                    except sqlite3.Error as error:
                                         status = f"Failed — {error}"
 
                                     import_results.append({

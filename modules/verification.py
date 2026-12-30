@@ -84,12 +84,13 @@ def verify_narrative_claims(answer, context):
     ]
     for label, field, selector, keyword in ranking_specs:
         winners = selector(r[field] for r in records)
-        winner_names = {r["vendor"].casefold() for r in records if r[field] == winners}
+        winner_names = {r["vendor"] for r in records if r[field] == winners}
+        winner_names_folded = {name.casefold() for name in winner_names}
         for sentence in sentences:
             if not re.search(keyword, sentence, re.IGNORECASE):
                 continue
             mentioned = [r["vendor"] for r in records if re.search(r"(?<![\w])" + re.escape(r["vendor"]) + r"(?![\w])", sentence, re.IGNORECASE)]
-            passed = len(mentioned) == 1 and mentioned[0].casefold() in winner_names
+            passed = len(mentioned) == 1 and mentioned[0].casefold() in winner_names_folded
             checks.append({"claim": label, "expected": ", ".join(sorted(winner_names)), "statement": sentence, "result": "Verified" if passed else "Not verified", "passed": passed})
     for record in records:
         status = record["verification"]

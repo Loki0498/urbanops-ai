@@ -14,10 +14,16 @@ from modules.ai_assistant import (
     validate_quotation_references,
     without_images,
 )
-from modules.document_processing import has_readable_text
-from modules.pdf_extraction import extract_vendor_quotations as _extract_vendor_quotations
-from modules.payment_terms import payment_milestones_match
-from modules.procurement_risk import calculate_procurement_risk_score
+from modules.document_processing import (
+    extract_project_information,
+    has_readable_text,
+    read_pdf,
+)
+from modules.pdf_extraction import read_vendor_quotations
+from modules.procurement_risk import (
+    analyze_procurement_risks,
+    calculate_procurement_risk_score,
+)
 from modules.reports import (
     generate_ai_procurement_report_pdf,
     generate_procurement_decision_report_pdf,
@@ -36,226 +42,7 @@ st.set_page_config(
 initialise_database()
 
 
-def extract_project_information(text):
-
-    information = {}
-
-    patterns = {
-        "Project Name": r"Project Name:\s*(.+)",
-        "Project Code": r"Project Code:\s*(.+)",
-        "Location": r"Location:\s*(.+)",
-        "Project Type": r"Project Type:\s*(.+)",
-        "Project Manager": r"Project Manager:\s*(.+)",
-        "Project Status": r"Project Status:\s*(.+)",
-        "Planned Start Date": r"Planned Start Date:\s*(.+)",
-        "Expected Completion Date": r"Expected Completion Date:\s*(.+)",
-        "RFQ Number": r"RFQ Number:\s*(.+)",
-        "Submission Deadline": r"Submission Deadline:\s*(.+)",
-        "Actual Progress": r"Actual Progress:\s*(.+)",
-        "Planned Progress": r"Planned Progress:\s*(.+)",
-        "Reported Delay": r"Reported Delay:\s*(.+)",
-        "Required Delivery Period": r"Required Delivery Period:\s*(.+)",
-        "Payment Terms Requested": r"Payment Terms Requested:\s*(.+)",
-    }
-
-    for field, pattern in patterns.items():
-
-        match = re.search(
-            pattern,
-            text,
-            re.IGNORECASE
-        )
-
-        if match:
-            information[field] = match.group(1).strip()
-
-    return information
-
-def extract_vendor_quotations(text):
-    """Compatibility wrapper for the tested PDF quotation extractor."""
-    return _extract_vendor_quotations(text)
-
-
 # ---------------------------------
-def analyze_procurement_risks(vendor_quotations, extracted_information):
-    """Generate transparent rule-based review flags; not procurement decisions."""
-    observations = []
-
-    if not vendor_quotations:
-        return observations
-
-    amounts = [item["Quotation Amount (INR)"] for item in vendor_quotations]
-    lowest_amount = min(amounts)
-    highest_amount = max(amounts)
-    price_spread = highest_amount - lowest_amount
-
-    if len(amounts) > 1 and lowest_amount > 0:
-        spread_percent = price_spread / lowest_amount * 100
-        observations.append({
-            "Area": "Price variation",
-            "Observation": (
-                f"Quotation values range from ₹{lowest_amount:,.0f} "
-                f"to ₹{highest_amount:,.0f}; the difference is "
-                f"₹{price_spread:,.0f} ({spread_percent:.1f}% above "
-                "the lowest quotation)."
-            ),
-            "Review priority": "Review",
-            "Why it matters": (
-                "Confirm identical specifications, quantities, taxes, "
-                "delivery scope and quality before comparing prices."
-            )
-        })
-
-    required_text = extracted_information.get("Required Delivery Period", "")
-    required_match = re.search(r"(\d+)", required_text)
-    required_days = int(required_match.group(1)) if required_match else None
-
-    requested_terms = extracted_information.get("Payment Terms Requested", "")
-
-    def payment_profile(value):
-        """Extract simple payment signals without claiming semantic understanding."""
-        normalized = re.sub(r"\s+", " ", value.lower()).strip()
-        percentages = [int(number) for number in re.findall(
-            r"(\d{1,3})\s*(?:%|percent)", normalized
-        )]
-        advance_match = re.search(
-            r"(\d{1,3})\s*(?:%|percent)\s*(?:as\s*)?advance", normalized
-        )
-        advance_percent = int(advance_match.group(1)) if advance_match else None
-        mentions_inspection = "inspection" in normalized
-        mentions_delivery = any(word in normalized for word in ("delivery", "dispatch", "receipt"))
-        credit_match = re.search(r"(\d+)\s*days?\s*credit", normalized)
-        credit_days = int(credit_match.group(1)) if credit_match else None
-        return {
-            "percentages": percentages,
-            "advance_percent": advance_percent,
-            "mentions_inspection": mentions_inspection,
-            "mentions_delivery": mentions_delivery,
-            "credit_days": credit_days,
-            "has_percentage_detail": bool(percentages),
-        }
-
-    requested_profile = payment_profile(requested_terms)
-
-    for item in vendor_quotations:
-        vendor = item["Vendor Name"]
-        days = item["Delivery Period (Days)"]
-        terms = item["Payment Terms"]
-        offered_profile = payment_profile(terms)
-
-        if required_days is not None and days > required_days:
-            observations.append({
-                "Area": "Delivery commitment",
-                "Observation": (
-                    f"{vendor} offers {days} days, exceeding the "
-                    f"stated requirement of {required_days} days."
-                ),
-                "Review priority": "High",
-                "Why it matters": (
-                    "Confirm whether the longer delivery period is "
-                    "acceptable for the project schedule."
-                )
-            })
-
-        if offered_profile["advance_percent"] == 100 or "100% advance" in terms.lower() or "100 percent advance" in terms.lower():
-            observations.append({
-                "Area": "Payment terms",
-                "Observation": f"{vendor} appears to request 100% advance payment.",
-                "Review priority": "High",
-                "Why it matters": (
-                    "Review payment exposure, inspection rights, vendor "
-                    "due diligence and contractual safeguards."
-                )
-            })
-            continue
-
-        if requested_terms:
-            if not requested_profile["has_percentage_detail"] or not offered_profile["has_percentage_detail"]:
-                observations.append({
-                    "Area": "Payment terms — manual comparison",
-                    "Observation": (
-                        f"Payment terms for {vendor} could not be compared "
-                        "reliably from percentage details alone. "
-                        f"Requested: {requested_terms} Offered: {terms}"
-                    ),
-                    "Review priority": "Review",
-                    "Why it matters": (
-                        "Check the original RFQ and quotation; shorthand such "
-                        "as '50-50' needs human interpretation."
-                    )
-                })
-            elif offered_profile["advance_percent"] != requested_profile["advance_percent"] or offered_profile["percentages"] != requested_profile["percentages"]:
-                observations.append({
-                    "Area": "Payment structure difference",
-                    "Observation": (
-                        f"{vendor}'s stated payment percentages "
-                        f"({offered_profile['percentages']}) differ from "
-                        f"the requested percentages ({requested_profile['percentages']})."
-                    ),
-                    "Review priority": "High",
-                    "Why it matters": (
-                        "Confirm the advance amount and milestone-wise payment "
-                        "allocation before accepting the quotation."
-                    )
-                })
-            elif not payment_milestones_match(requested_terms, terms):
-                observations.append({
-                    "Area": "Payment milestone wording",
-                    "Observation": (
-                        f"{vendor}'s payment terms mention different explicit "
-                        "milestones from those in the RFQ. "
-                        f"Requested: {requested_terms} Offered: {terms}"
-                    ),
-                    "Review priority": "Review",
-                    "Why it matters": (
-                        "Compare the actual payment triggers in the original "
-                        "RFQ and quotation; matching percentages alone do not "
-                        "establish matching payment conditions."
-                    )
-                })
-            elif requested_profile["mentions_inspection"] and not offered_profile["mentions_inspection"]:
-                observations.append({
-                    "Area": "Inspection condition",
-                    "Observation": (
-                        f"{vendor}'s terms do not explicitly mention the "
-                        "inspection condition stated in the RFQ."
-                    ),
-                    "Review priority": "Review",
-                    "Why it matters": (
-                        "Confirm in writing whether the balance payment is "
-                        "conditional on inspection and acceptance."
-                    )
-                })
-            elif requested_profile["mentions_delivery"] and not offered_profile["mentions_delivery"] and offered_profile["credit_days"] is None:
-                observations.append({
-                    "Area": "Payment milestone wording",
-                    "Observation": (
-                        f"{vendor}'s terms do not clearly state when the "
-                        "remaining payment becomes due."
-                    ),
-                    "Review priority": "Review",
-                    "Why it matters": "Confirm the payment trigger in the purchase order.",
-                })
-
-    if required_days is None:
-        observations.append({
-            "Area": "Delivery requirement",
-            "Observation": "Required delivery period could not be extracted.",
-            "Review priority": "Review",
-            "Why it matters": "Check the original RFQ before assessing delivery compliance."
-        })
-
-    if not requested_terms:
-        observations.append({
-            "Area": "Requested payment terms",
-            "Observation": "Requested payment terms could not be extracted.",
-            "Review priority": "Review",
-            "Why it matters": "Check the original RFQ before assessing vendor payment terms."
-        })
-
-    return observations
-
-
 # DATABASE FUNCTIONS
 # ---------------------------------
 def load_projects():
@@ -2364,67 +2151,27 @@ elif page == "Document Intelligence":
 
     if uploaded_file is not None:
 
-        from pypdf import PdfReader
-        import io
-
         try:
             pdf_bytes = uploaded_file.getvalue()
-            max_pdf_size = 25 * 1024 * 1024
-            max_pdf_pages = 500
-
-            if len(pdf_bytes) > max_pdf_size:
-                raise ValueError("PDF exceeds the 25 MB upload limit.")
-
-            pdf_reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
-
-            if pdf_reader.is_encrypted:
-                raise ValueError(
-                    "This PDF is password-protected. Upload an unlocked copy."
-                )
-
-            page_count = len(pdf_reader.pages)
-            if page_count == 0:
-                raise ValueError("The uploaded PDF contains no pages.")
-            if page_count > max_pdf_pages:
-                raise ValueError(
-                    f"PDF contains {page_count} pages; the limit is {max_pdf_pages}."
-                )
-
+            page_texts, failed_pages = read_pdf(pdf_bytes)
             st.success("PDF uploaded successfully!")
-            st.write(f"**Number of pages:** {page_count}")
+            st.write(f"**Number of pages:** {len(page_texts)}")
 
-            extracted_pages = []
-            page_texts = []
-            pages_with_errors = []
-
-            for page_number, pdf_page in enumerate(pdf_reader.pages, start=1):
-                try:
-                    page_text = pdf_page.extract_text() or ""
-                except Exception as page_error:
-                    page_text = ""
-                    pages_with_errors.append(
-                        f"Page {page_number}: {page_error}"
-                    )
-
-                page_texts.append(page_text)
-                extracted_pages.append(
-                    f"\n\n--- Page {page_number} ---\n\n{page_text}"
-                )
-
-            extracted_text = "".join(extracted_pages)
+            extracted_text = "".join(
+                f"\n\n--- Page {number} ---\n\n{page_text}"
+                for number, page_text in enumerate(page_texts, start=1)
+            )
             has_text = has_readable_text(page_texts)
+            empty_pages = [
+                number for number, page_text in enumerate(page_texts, start=1)
+                if not page_text.strip()
+            ]
 
-            if pages_with_errors:
+            if has_text and empty_pages:
                 st.warning(
-                    "Some pages could not be extracted completely. "
-                    "Review the original PDF before relying on the results."
-                )
-                st.caption("; ".join(pages_with_errors))
-
-            if not has_text:
-                st.warning(
-                    "No readable text was extracted. This PDF may be scanned "
-                    "or image-only; OCR is not currently enabled."
+                    f"No text could be read from page(s) "
+                    f"{', '.join(map(str, empty_pages))}. They may be scanned "
+                    "images. Anything on them is missing from the results below."
                 )
 
             if has_text:
@@ -2455,7 +2202,7 @@ elif page == "Document Intelligence":
                 # Extract vendor quotations
                 st.subheader("Automatically Extracted Vendor Quotations")
 
-                vendor_quotations = extract_vendor_quotations(
+                vendor_quotations, unread_lines = read_vendor_quotations(
                     extracted_text
                 )
 
@@ -2471,7 +2218,22 @@ elif page == "Document Intelligence":
                     )
                 else:
                     st.info(
-                        "No vendor quotations were found in this document."
+                        "No vendor quotations could be read from this document. "
+                        "Quotations are looked for under a heading such as "
+                        "'Vendor Quotations'."
+                    )
+
+                if unread_lines:
+                    st.warning(
+                        f"{len(unread_lines)} line(s) in the quotation section "
+                        "could not be read with confidence, for example because "
+                        "of another currency, extra columns or an unclear "
+                        "delivery period. Check them in the original PDF."
+                    )
+                    st.dataframe(
+                        pd.DataFrame({"Lines not read": unread_lines}),
+                        use_container_width=True,
+                        hide_index=True
                     )
 
                 # Rule-based procurement risk analysis
@@ -2485,7 +2247,8 @@ elif page == "Document Intelligence":
 
                     risk_observations = analyze_procurement_risks(
                         vendor_quotations,
-                        extracted_information
+                        extracted_information,
+                        unread_lines
                     )
 
                     risk_summary = calculate_procurement_risk_score(risk_observations)
@@ -2498,7 +2261,9 @@ elif page == "Document Intelligence":
                     st.caption(
                         "Scoring method: High-priority flag = 30 points; "
                         "Review flag = 10 points; maximum = 100. "
-                        "Low: 0–10, Medium: 20–40, High: 50–100."
+                        "Low: 0–10, Medium: 20–40, High: 50–100. "
+                        "Flags for every vendor are added together, so documents "
+                        "with more vendors tend to score higher."
                     )
                     st.write(risk_summary["explanation"])
 
@@ -2622,7 +2387,9 @@ elif page == "Document Intelligence":
                                             "vendor_name"
                                         ].iloc[0]
                                     ),
-                                    key=f"import_vendor_{index}"
+                                    key=(
+                                        f"import_vendor_{uploaded_file.file_id}_{index}"
+                                    )
                                 )
 
                                 selected_vendors.append(selected_vendor)
@@ -2643,12 +2410,19 @@ elif page == "Document Intelligence":
                                     "extracted vendor to a registered vendor."
                                 )
 
+                            elif len(set(selected_vendors)) < len(selected_vendors):
+                                st.error(
+                                    "Import not started. Two extracted quotations "
+                                    "are matched to the same registered vendor."
+                                )
+
                             else:
                                 import_results = []
 
                                 for quotation, vendor_id in zip(
                                     vendor_quotations,
-                                    selected_vendors
+                                    selected_vendors,
+                                    strict=True
                                 ):
 
                                     try:
@@ -2743,9 +2517,9 @@ elif page == "Document Intelligence":
 
             else:
                 st.warning(
-                    "No readable text was found. "
-                    "This PDF may contain scanned images."
+                    "No readable text was found. This PDF may contain scanned "
+                    "images, and text recognition (OCR) is not available."
                 )
 
-        except Exception as error:
+        except ValueError as error:
             st.error(f"Could not read this PDF: {error}")

@@ -13,9 +13,11 @@ from modules.procurement_data import get_available_rfqs, get_rfq_context
 from modules.ai_assistant import (
     generate_procurement_answer,
     validate_quotation_references,
+)
+from modules.verification import (
     verify_quotation_facts,
     verify_narrative_claims,
-    verify_numerical_claims
+    verify_numerical_claims,
 )
 # ---------------------------------
 # PAGE CONFIGURATION
@@ -2730,27 +2732,60 @@ elif page == "Document Intelligence":
         import io
 
         try:
-            pdf_reader = PdfReader(
-                io.BytesIO(uploaded_file.getvalue())
-            )
+            pdf_bytes = uploaded_file.getvalue()
+            max_pdf_size = 25 * 1024 * 1024
+            max_pdf_pages = 500
+
+            if len(pdf_bytes) > max_pdf_size:
+                raise ValueError("PDF exceeds the 25 MB upload limit.")
+
+            pdf_reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
+
+            if pdf_reader.is_encrypted:
+                raise ValueError(
+                    "This PDF is password-protected. Upload an unlocked copy."
+                )
+
+            page_count = len(pdf_reader.pages)
+            if page_count == 0:
+                raise ValueError("The uploaded PDF contains no pages.")
+            if page_count > max_pdf_pages:
+                raise ValueError(
+                    f"PDF contains {page_count} pages; the limit is {max_pdf_pages}."
+                )
 
             st.success("PDF uploaded successfully!")
+            st.write(f"**Number of pages:** {page_count}")
 
-            st.write(
-                f"**Number of pages:** {len(pdf_reader.pages)}"
-            )
+            extracted_pages = []
+            pages_with_errors = []
 
-            extracted_text = ""
+            for page_number, pdf_page in enumerate(pdf_reader.pages, start=1):
+                try:
+                    page_text = pdf_page.extract_text() or ""
+                except Exception as page_error:
+                    page_text = ""
+                    pages_with_errors.append(
+                        f"Page {page_number}: {page_error}"
+                    )
 
-            for page_number, pdf_page in enumerate(
-                pdf_reader.pages,
-                start=1
-            ):
-                page_text = pdf_page.extract_text() or ""
+                extracted_pages.append(
+                    f"\n\n--- Page {page_number} ---\n\n{page_text}"
+                )
 
-                extracted_text += (
-                    f"\n\n--- Page {page_number} ---\n\n"
-                    + page_text
+            extracted_text = "".join(extracted_pages)
+
+            if pages_with_errors:
+                st.warning(
+                    "Some pages could not be extracted completely. "
+                    "Review the original PDF before relying on the results."
+                )
+                st.caption("; ".join(pages_with_errors))
+
+            if not extracted_text.strip():
+                st.warning(
+                    "No readable text was extracted. This PDF may be scanned "
+                    "or image-only; OCR is not currently enabled."
                 )
 
             if extracted_text.strip():

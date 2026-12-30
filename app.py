@@ -14,6 +14,7 @@ from modules.ai_assistant import (
     generate_procurement_answer,
     validate_quotation_references,
 )
+from modules.document_processing import has_readable_text
 from modules.verification import (
     verify_quotation_facts,
     verify_narrative_claims,
@@ -2758,6 +2759,7 @@ elif page == "Document Intelligence":
             st.write(f"**Number of pages:** {page_count}")
 
             extracted_pages = []
+            page_texts = []
             pages_with_errors = []
 
             for page_number, pdf_page in enumerate(pdf_reader.pages, start=1):
@@ -2769,11 +2771,13 @@ elif page == "Document Intelligence":
                         f"Page {page_number}: {page_error}"
                     )
 
+                page_texts.append(page_text)
                 extracted_pages.append(
                     f"\n\n--- Page {page_number} ---\n\n{page_text}"
                 )
 
             extracted_text = "".join(extracted_pages)
+            has_text = has_readable_text(page_texts)
 
             if pages_with_errors:
                 st.warning(
@@ -2782,13 +2786,13 @@ elif page == "Document Intelligence":
                 )
                 st.caption("; ".join(pages_with_errors))
 
-            if not extracted_text.strip():
+            if not has_text:
                 st.warning(
                     "No readable text was extracted. This PDF may be scanned "
                     "or image-only; OCR is not currently enabled."
                 )
 
-            if extracted_text.strip():
+            if has_text:
 
                 # Extract project information
                 st.subheader("Automatically Extracted Information")

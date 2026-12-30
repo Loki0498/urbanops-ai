@@ -1,34 +1,130 @@
-"""Deterministic checks for procurement claims against the selected RFQ context.
+"""Deterministic checks of AI procurement claims against the selected RFQ records.
 
-These checks validate structured values and simple, explicit statements. They are
-not a substitute for reviewing source documents or for semantic fact checking.
+These checks cover structured values and simple, explicit statements about the
+recorded quotations. They fail closed: a claim that cannot be tied to a vendor
+or a recorded value is reported as not verified. They are not a substitute for
+reviewing source documents or for semantic fact checking.
 """
 import re
 
+_NOT_RECORDED = {"", "not recorded", "unknown", "none"}
+
+_NUMBER = r"\d[\d,]*(?:\.\d+)?"
+_SCALE = r"(?:\s*(lakhs?|lacs?|crores?|cr|thousand|k)\b)?"
+_MONEY = re.compile(
+    rf"(?:INR|₹|\bRs\b)\s*({_NUMBER}){_SCALE}|({_NUMBER}){_SCALE}\s*(?:rupees|INR)\b",
+    re.IGNORECASE,
+)
+_SCALES = {"l": 100_000, "c": 10_000_000, "t": 1_000, "k": 1_000}
+_DURATION = re.compile(r"\b(\d+)[\s-]*(day|week)s?\b", re.IGNORECASE)
+_CREDIT_AFTER = re.compile(
+    r"\W*(?:credit|(?:of|from|after)\s+(?:the\s+)?(?:invoice|delivery|receipt|inspection))",
+    re.IGNORECASE,
+)
+_RATING = re.compile(
+    r"\brat(?:ing|ed)\b\s*(?:of|is|at|:)?\s*(\d+(?:\.\d+)?)|\b(\d(?:\.\d+)?)\s*/\s*5\b",
+    re.IGNORECASE,
+)
+_DIFFERENCE = re.compile(
+    r"\bdifference|\bpremium|\bspread|\bsav(?:e|es|ed|ing|ings)\b|\b(?:more|less|higher|lower|"
+    r"cheaper|costlier|faster|slower|longer|shorter|earlier|later|quicker)\b",
+    re.IGNORECASE,
+)
+_NEGATION_BEFORE = re.compile(
+    r"(?:\bnot\b(?!\s+only)|n['’]t\b|\bnever\b|\bno longer\b|\bneither\b|\bnor\b)[^,;:]{0,30}$",
+    re.IGNORECASE,
+)
+_ORDINAL = r"(?<!second[- ])(?<!third[- ])(?<!next[- ])"
+_NOT_PRICE = r"(?!\W+(?:\w+\W+)?(?:rat(?:ing|ed)|risk|deliver|lead|score))"
+_RANKINGS = [
+    ("Lowest-priced vendor", "amount", min,
+     rf"{_ORDINAL}\blowest\b{_NOT_PRICE}|\bcheapest\b|\bleast expensive\b|"
+     r"\bmost (?:affordable|economical)\b"),
+    ("Highest-priced vendor", "amount", max,
+     rf"{_ORDINAL}\bhighest\b{_NOT_PRICE}|\bmost expensive\b|\bcostliest\b"),
+    ("Fastest delivery", "delivery", min, rf"{_ORDINAL}\b(?:fastest|quickest|shortest|soonest)\b"),
+    ("Slowest delivery", "delivery", max, rf"{_ORDINAL}\b(?:slowest|longest)\b"),
+    ("Highest-rated vendor", "rating", max,
+     rf"{_ORDINAL}\b(?:highest|best|top)[- ]rated\b|{_ORDINAL}\bhighest (?:\w+ )?rating\b"),
+]
+
+
+def _field(block, label):
+    match = re.search(rf"^{label}:[ \t]*(.*?)[ \t]*$", block, re.MULTILINE | re.IGNORECASE)
+    return match.group(1) if match else None
+
 
 def _records(context):
+    """Read the quotation blocks written by get_rfq_context."""
     records = []
-    blocks = re.split(r"(?=^Vendor \d+:)", context or "", flags=re.MULTILINE)
-    for block in blocks:
-        name = re.search(r"^Vendor \d+:\s*(.+)$", block, re.MULTILINE)
-        qid = re.search(r"^Quotation ID:\s*(\d+)\s*$", block, re.MULTILINE)
-        amount = re.search(r"^Quotation Amount:\s*INR\s*([\d,]+(?:\.\d+)?)", block, re.MULTILINE | re.IGNORECASE)
-        days = re.search(r"^Delivery Period:\s*(\d+)\s*days", block, re.MULTILINE | re.IGNORECASE)
-        rating = re.search(r"^Vendor Rating:\s*([\d.]+)", block, re.MULTILINE)
-        verification = re.search(r"^Rating Verification:\s*(.*?)\s*$", block, re.MULTILINE)
-        payment = re.search(r"^Payment Terms:\s*(.*?)\s*$", block, re.MULTILINE)
-        if not (name and qid and amount and days):
+    for block in re.split(r"(?=^Vendor \d+:)", context or "", flags=re.MULTILINE):
+        name = re.search(r"^Vendor \d+:[ \t]*(.+?)[ \t]*$", block, re.MULTILINE)
+        qid = re.search(r"^Quotation ID:[ \t]*(\d+)[ \t]*$", block, re.MULTILINE)
+        amount = re.search(rf"INR\s*({_NUMBER})", _field(block, "Quotation Amount") or "")
+        if not (name and qid and amount):
             continue
+        days = re.match(r"(\d+)\s*days", _field(block, "Delivery Period") or "", re.IGNORECASE)
+        rating = re.match(r"\d+(?:\.\d+)?", _field(block, "Vendor Rating") or "")
         records.append({
-            "vendor": name.group(1).strip(),
+            "vendor": name.group(1),
             "quotation_id": qid.group(1),
             "amount": float(amount.group(1).replace(",", "")),
-            "delivery": int(days.group(1)),
-            "rating": float(rating.group(1)) if rating else None,
-            "verification": verification.group(1).strip() if verification else None,
-            "payment": payment.group(1).strip() if payment else None,
+            "delivery": int(days.group(1)) if days else None,
+            "rating": float(rating.group(0)) if rating else None,
+            "verification": _field(block, "Rating Verification"),
+            "payment": _field(block, "Payment Terms"),
         })
     return records
+
+
+def _mentions(text, records):
+    """Return (position, record) for each vendor named, longest names first."""
+    found, masked = [], text
+    for record in sorted(records, key=lambda r: len(r["vendor"]), reverse=True):
+        pattern = r"(?<!\w)" + re.escape(record["vendor"]) + r"(?!\w)"
+        for match in re.finditer(pattern, masked, re.IGNORECASE):
+            found.append((match.start(), record))
+        masked = re.sub(pattern, lambda m: "\0" * len(m.group(0)), masked, flags=re.IGNORECASE)
+    return sorted(found, key=lambda item: item[0])
+
+
+def _named(text, records):
+    unique = {}
+    for _, record in _mentions(text, records):
+        unique.setdefault(record["quotation_id"], record)
+    return list(unique.values())
+
+
+def _sentences(answer):
+    """Yield readable sentences, leaving out the structured validation lines."""
+    text = re.sub(r"[*_`]+", "", answer or "")
+    text = re.sub(r"\bRs\.\s*", "Rs ", text, flags=re.IGNORECASE)
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or re.search(r"Quotation ID:\s*\d+\s*\|", line, re.IGNORECASE):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if sentence.strip():
+                yield sentence.strip()
+
+
+def _clauses(sentence, records):
+    """Split a sentence so that each claim stays with its own vendor."""
+    if sentence.startswith("|"):
+        return [sentence]
+    clauses = []
+    for part in re.split(r";|,?\s+(?:while|whereas|but|although)\s+", sentence):
+        start = 0
+        for joint in re.finditer(r",?\s+and\s+", part, re.IGNORECASE):
+            following = _mentions(part[joint.end():], records)
+            before = part[start:joint.start()]
+            has_verb = re.search(r"\b(?:is|are|was|has|have|offers?|quoted?|quotes|remains?)\b",
+                                 before, re.IGNORECASE)
+            if following and following[0][0] <= 4 and has_verb and _mentions(before, records):
+                clauses.append(before)
+                start = joint.end()
+        clauses.append(part[start:])
+    return [clause.strip() for clause in clauses if clause.strip()]
 
 
 def verify_quotation_facts(answer, context):
@@ -37,97 +133,224 @@ def verify_quotation_facts(answer, context):
     if not db:
         return [{"status": "No quotation records found in database context.", "overall_match": False}]
     pattern = re.compile(
-        r"^Quotation ID:\s*(\d+)\s*\|\s*Amount:\s*([\d,]+(?:\.\d+)?)"
-        r"\s*\|\s*Delivery Days:\s*(\d+)\s*\|\s*Payment Terms:\s*(.*?)\s*$",
+        rf"^[ \t>*\-•\d.)`]*Quotation ID:\s*(\d+)\s*\|\s*Amount:\s*(?:INR|₹)?\s*({_NUMBER})"
+        r"\s*\|\s*Delivery Days:\s*(\d+|Not recorded)(?:\s*days?)?"
+        r"\s*\|\s*Payment Terms:\s*(.*?)[ \t`*|]*$",
         re.MULTILINE | re.IGNORECASE,
     )
-    found = {}
+    found, results = {}, []
     duplicates = set()
-    for match in pattern.finditer(answer or ""):
-        qid, amount, days, payment = match.groups()
+    for qid, amount, days, payment in pattern.findall(re.sub(r"\*\*", "", answer or "")):
         if qid in found:
             duplicates.add(qid)
-        found[qid] = (float(amount.replace(",", "")), int(days), payment.strip())
-    results = []
-    for qid, (amount, days, payment) in found.items():
+            # Keep every version: a repeated line must not hide an earlier wrong one.
+        found.setdefault(qid, []).append((
+            float(amount.replace(",", "")),
+            int(days) if days.isdigit() else None,
+            " ".join(payment.casefold().split()),
+        ))
+    for qid, versions in found.items():
         if qid not in db:
             results.append({"quotation_id": qid, "status": "Unknown quotation ID", "overall_match": False})
             continue
         record = db[qid]
-        amount_ok = abs(amount - record["amount"]) < 0.01
-        days_ok = days == record["delivery"]
-        payment_ok = record["payment"] is not None and " ".join(payment.casefold().split()) == " ".join(record["payment"].casefold().split())
+        recorded_terms = " ".join((record["payment"] or "").casefold().split())
+        amount_ok = all(abs(v[0] - record["amount"]) < 0.01 for v in versions)
+        days_ok = all(v[1] == record["delivery"] for v in versions)
+        payment_ok = record["payment"] is not None and all(v[2] == recorded_terms for v in versions)
         results.append({
             "quotation_id": qid, "amount_match": amount_ok,
             "delivery_match": days_ok, "payment_match": payment_ok,
             "overall_match": amount_ok and days_ok and payment_ok,
         })
-    for qid in sorted(duplicates):
+    for qid in sorted(duplicates, key=int):
         results.append({"quotation_id": qid, "status": "Duplicate quotation ID in AI response", "overall_match": False})
     for qid in sorted(set(db) - set(found), key=int):
         results.append({"quotation_id": qid, "status": "Missing from AI response", "overall_match": False})
-    return results or [{"status": "No structured quotation data found in AI response.", "overall_match": False}]
+    return results
+
+
+def _check(claim, expected, statement, passed):
+    return {"claim": claim, "expected": expected, "statement": statement,
+            "result": "Verified" if passed else "Not verified", "passed": bool(passed)}
+
+
+def _ranking_checks(clause, records):
+    checks = []
+    named = _named(clause, records)
+    if clause.startswith("#") and not named:
+        return checks
+    for label, field, selector, keyword in _RANKINGS:
+        match = re.search(keyword, clause, re.IGNORECASE)
+        if not match:
+            continue
+        values = [r[field] for r in records if r[field] is not None]
+        if not values or len(values) < len(records):
+            checks.append(_check(label, "Not every vendor has this value recorded", clause, False))
+            continue
+        winners = {r["vendor"] for r in records if r[field] == selector(values)}
+        negated = _NEGATION_BEFORE.search(clause[:match.start()]) is not None
+        passed = len(named) == 1 and (named[0]["vendor"] in winners) != negated
+        checks.append(_check(label, ", ".join(sorted(winners)), clause, passed))
+    return checks
+
+
+def _stated_status(clause):
+    """Return what a clause says about verification: verified, pending, not, unclear or None."""
+    advice = r"\b(?:should|must|needs? to|has to|have to|to|can|could|may|will)\s+(?:\w+\s+)?be\s+(?:\w+\s+)?verified"
+    text = re.sub(advice, " ", clause, flags=re.IGNORECASE)
+    stated = set()
+    for match in re.finditer(r"\bpending\b", text, re.IGNORECASE):
+        stated.add("unclear" if _NEGATION_BEFORE.search(text[:match.start()]) else "pending")
+    if re.search(r"\bunverified\b", text, re.IGNORECASE):
+        stated.add("not")
+    for match in re.finditer(r"\bverified\b", text, re.IGNORECASE):
+        stated.add("not" if _NEGATION_BEFORE.search(text[:match.start()]) else "verified")
+    if not stated:
+        return None
+    if stated == {"pending", "not"}:
+        return "pending"
+    return stated.pop() if len(stated) == 1 else "unclear"
+
+
+def _status_checks(clause, records):
+    stated = _stated_status(clause)
+    if stated is None:
+        return []
+    checks = []
+    for record in _named(clause, records):
+        recorded = (record["verification"] or "").casefold()
+        if recorded in _NOT_RECORDED:
+            accepted = {"not"}
+        else:
+            accepted = {"verified": {"verified"}, "pending verification": {"pending", "not"},
+                        "not verified": {"not"}}.get(recorded, set())
+        checks.append(_check(f"{record['vendor']} rating verification",
+                             record["verification"] or "Not recorded", clause, stated in accepted))
+    return checks
+
+
+def _citation_checks(sentence, records):
+    cited = cited_quotation_ids(sentence)
+    named = _named(sentence, records)
+    if not cited or not named:
+        return []
+    expected = {r["quotation_id"] for r in named}
+    return [_check("Citation belongs to the vendor named",
+                   ", ".join(f"{r['vendor']} = Quotation {r['quotation_id']}" for r in named),
+                   sentence, cited <= expected)]
+
+
+def cited_quotation_ids(text):
+    """Return every ID cited as [Quotation ID: 1] or [Quotation IDs: 1, 2]."""
+    groups = re.findall(r"\[Quotation IDs?:\s*([^\]]+)\]", text or "", re.IGNORECASE)
+    return {number for group in groups for number in re.findall(r"\d+", group)}
 
 
 def verify_narrative_claims(answer, context):
-    """Check explicit ranking and rating-status claims, accepting tied winners."""
+    """Check rankings, rating status and citations, accepting tied winners."""
     records = _records(context)
     if not records:
         return [{"claim": "Database records", "expected": "Vendor quotation records", "result": "Could not verify", "passed": False}]
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", answer or "") if s.strip()]
-    checks = []
-    ranking_specs = [
-        ("Lowest-priced vendor", "amount", min, r"lowest[- ]priced|lowest price|lowest cost|cheapest|most affordable"),
-        ("Highest-priced vendor", "amount", max, r"highest[- ]priced|highest price|most expensive"),
-        ("Fastest delivery", "delivery", min, r"fastest delivery|fastest|quickest delivery"),
-        ("Slowest delivery", "delivery", max, r"longest delivery|slowest delivery|slowest"),
-    ]
-    for label, field, selector, keyword in ranking_specs:
-        winners = selector(r[field] for r in records)
-        winner_names = {r["vendor"] for r in records if r[field] == winners}
-        winner_names_folded = {name.casefold() for name in winner_names}
-        for sentence in sentences:
-            if not re.search(keyword, sentence, re.IGNORECASE):
-                continue
-            mentioned = [r["vendor"] for r in records if re.search(r"(?<![\w])" + re.escape(r["vendor"]) + r"(?![\w])", sentence, re.IGNORECASE)]
-            passed = len(mentioned) == 1 and mentioned[0].casefold() in winner_names_folded
-            checks.append({"claim": label, "expected": ", ".join(sorted(winner_names)), "statement": sentence, "result": "Verified" if passed else "Not verified", "passed": passed})
-    for record in records:
-        status = record["verification"]
-        if not status or status.casefold() in {"not recorded", "unknown"}:
-            continue
-        for sentence in sentences:
-            if re.search(r"rating|verified|verification|pending", sentence, re.IGNORECASE) and re.search(r"(?<![\w])" + re.escape(record["vendor"]) + r"(?![\w])", sentence, re.IGNORECASE):
-                passed = re.search(r"(?<![\w])" + re.escape(status) + r"(?![\w])", sentence, re.IGNORECASE) is not None
-                checks.append({"claim": f"{record['vendor']} rating verification", "expected": status, "statement": sentence, "result": "Verified" if passed else "Not verified", "passed": passed})
-    return checks or [{"claim": "Narrative claims", "expected": "A supported ranking or rating-status statement", "result": "No supported claim detected; nothing was verified", "passed": False}]
+    rankings, statuses, citations = [], [], []
+    for sentence in _sentences(answer):
+        for clause in _clauses(sentence, records):
+            rankings += _ranking_checks(clause, records)
+            statuses += _status_checks(clause, records)
+        citations += _citation_checks(sentence, records)
+    return rankings + statuses + citations or [{"claim": "Narrative claims", "expected": "A supported ranking or rating-status statement", "result": "No supported claim detected; nothing was verified", "passed": False}]
+
+
+def _money(match):
+    number, scale = (match.group(1), match.group(2)) if match.group(1) else (match.group(3), match.group(4))
+    factor = _SCALES[scale[0].lower()] if scale else 1
+    return float(number.replace(",", "")) * factor
+
+
+def _owner(position, mentions):
+    """The vendor a value belongs to: the only one named, or the last one before it."""
+    names = {r["quotation_id"] for _, r in mentions}
+    if len(names) == 1:
+        return mentions[0][1]
+    before = [r for start, r in mentions if start < position]
+    return before[-1] if before else None
+
+
+def _numeric(claim, expected, stated, passed):
+    return {"claim": claim, "expected": expected, "AI stated": stated,
+            "result": "Verified" if passed else "Mismatch", "passed": bool(passed)}
+
+
+def _value_check(field, label, stated, position, clause, records, mentions):
+    """Compare one stated price or delivery time with the recorded values."""
+    owner = _owner(position, mentions)
+    known = [r for r in records if r[field] is not None]
+    if owner is not None and owner[field] is not None and abs(stated - owner[field]) < 0.01:
+        return _numeric(f"{owner['vendor']} {label}", owner[field], stated, True)
+    if _DIFFERENCE.search(clause):
+        named = [r for _, r in mentions if r[field] is not None]
+        first = named or known
+        second = named if len({r["quotation_id"] for r in named}) > 1 else known
+        gaps = {round(abs(a[field] - b[field]), 2) for a in first for b in second
+                if a["quotation_id"] != b["quotation_id"]}
+        return _numeric(f"Difference in {label}", ", ".join(f"{g:,.0f}" for g in sorted(gaps)),
+                        stated, any(abs(stated - gap) < 0.01 for gap in gaps))
+    if owner is not None:
+        return _numeric(f"{owner['vendor']} {label}", owner[field], stated, False)
+    values = sorted({r[field] for r in known})
+    return _numeric(f"{label.capitalize()} not linked to a vendor",
+                    ", ".join(f"{v:,.0f}" for v in values), stated, stated in values)
 
 
 def verify_numerical_claims(answer, context):
-    """Check explicit vendor-linked prices, delivery days and ratings."""
+    """Check stated prices, price differences, delivery times and ratings."""
     records = _records(context)
     if not records:
         return [{"claim": "Numerical claims", "expected": "Database quotation records", "result": "Could not verify", "passed": False}]
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", answer or "") if s.strip()]
     results = []
-    for sentence in sentences:
-        mentioned = [r for r in records if re.search(r"(?<![\w])" + re.escape(r["vendor"]) + r"(?![\w])", sentence, re.IGNORECASE)]
-        if len(mentioned) != 1:
-            continue
-        record = mentioned[0]
-        if re.search(r"INR|₹|\bRs\.?", sentence, re.IGNORECASE):
-            for value in re.findall(r"(?:INR|₹|\bRs\.?)\s*([\d,]+(?:\.\d+)?)", sentence, re.IGNORECASE):
-                stated = float(value.replace(",", ""))
-                passed = abs(stated - record["amount"]) < 0.01
-                results.append({"claim": f"{record['vendor']} quotation amount", "expected": record["amount"], "AI stated": stated, "result": "Verified" if passed else "Mismatch", "passed": passed})
-        if re.search(r"delivery|deliver", sentence, re.IGNORECASE):
-            for value in re.findall(r"(\d+)\s*days?", sentence, re.IGNORECASE):
-                stated = int(value)
-                passed = stated == record["delivery"]
-                results.append({"claim": f"{record['vendor']} delivery period", "expected": record["delivery"], "AI stated": stated, "result": "Verified" if passed else "Mismatch", "passed": passed})
-        if record["rating"] is not None and re.search(r"rating", sentence, re.IGNORECASE):
-            for value in re.findall(r"rating\s*(?:of|:)?\s*([0-5](?:\.\d+)?)", sentence, re.IGNORECASE):
-                stated = float(value)
-                passed = abs(stated - record["rating"]) < 0.01
-                results.append({"claim": f"{record['vendor']} rating", "expected": record["rating"], "AI stated": stated, "result": "Verified" if passed else "Mismatch", "passed": passed})
-    return results or [{"claim": "Numerical claims", "expected": "No vendor-linked numerical claims detected", "result": "Not checked", "passed": False}]
+    for sentence in _sentences(answer):
+        for clause in _clauses(sentence, records):
+            mentions = _mentions(clause, records)
+            for match in _MONEY.finditer(clause):
+                results.append(_value_check("amount", "quotation amount", _money(match),
+                                            match.start(), clause, records, mentions))
+            if clause.startswith("|") and len(_named(clause, records)) == 1:
+                # Table cells often leave out the currency sign.
+                for cell in clause.strip("| ").split("|"):
+                    if re.fullmatch(_NUMBER, cell.strip()) and float(cell.replace(",", "")) >= 1000:
+                        results.append(_value_check("amount", "quotation amount", float(cell.replace(",", "")),
+                                                    len(clause), clause, records, mentions))
+            if not mentions:
+                continue
+            for match in _DURATION.finditer(clause):
+                if _CREDIT_AFTER.match(clause[match.end():]):
+                    continue
+                days = int(match.group(1)) * (7 if match.group(2).lower() == "week" else 1)
+                results.append(_value_check("delivery", "delivery period", days,
+                                            match.start(), clause, records, mentions))
+            for match in _RATING.finditer(clause):
+                owner = _owner(match.start(), mentions)
+                if owner is None:
+                    continue
+                stated = float(match.group(1) or match.group(2))
+                results.append(_numeric(f"{owner['vendor']} rating", owner["rating"], stated,
+                                        owner["rating"] is not None and abs(stated - owner["rating"]) < 0.01))
+    return results or [{"claim": "Numerical claims", "expected": "No numerical claims detected", "result": "Not checked", "passed": False}]
+
+
+def run_all_checks(answer, context):
+    """Run every check once, so that the screen and the PDF report always agree."""
+    valid_ids = {r["quotation_id"] for r in _records(context)}
+    cited = cited_quotation_ids(answer)
+    unknown = cited - valid_ids
+    facts = verify_quotation_facts(answer, context)
+    narrative = verify_narrative_claims(answer, context)
+    numerical = verify_numerical_claims(answer, context)
+    summary = {
+        "Quotation IDs cited exist": bool(cited) and not unknown,
+        "Structured quotation data matches": all(r["overall_match"] for r in facts),
+        "Rankings, rating status and citations": all(r["passed"] for r in narrative),
+        "Prices, delivery times and ratings": all(r["passed"] for r in numerical),
+    }
+    return {"summary": summary, "passed": all(summary.values()),
+            "facts": facts, "narrative": narrative, "numerical": numerical}

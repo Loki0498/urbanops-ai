@@ -52,7 +52,7 @@ from modules.reports import (
     generate_ai_procurement_report_pdf,
     generate_procurement_decision_report_pdf,
 )
-from modules.verification import run_all_checks
+from modules.verification import failed_claims, run_all_checks
 # ---------------------------------
 # PAGE CONFIGURATION
 # ---------------------------------
@@ -147,7 +147,9 @@ if page == "Dashboard":
         if not projects.empty else 0
     )
 
-    col1, col2, col3, col4 = st.columns(4)
+    # Two rows, so that a large budget is not cut off on a small screen.
+    col1, col2 = st.columns(2)
+    col3, col4 = st.columns(2)
 
     col1.metric("Total Projects", total_projects)
 
@@ -1647,6 +1649,12 @@ elif page == "Procurement AI Assistant":
                         "Do not rely on this answer yet. Needs review: "
                         + "; ".join(failed) + "."
                     )
+                    problems = failed_claims(checks)
+                    if problems:
+                        st.markdown("**Check these points against the records:**")
+                        st.markdown("\n".join(
+                            f"- {without_images(problem)}" for problem in problems
+                        ))
 
                 st.subheader("AI Assistant Response")
                 st.caption(f"Question: {result['question']}")

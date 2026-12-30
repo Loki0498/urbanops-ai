@@ -8,8 +8,13 @@ def _quotation_section(text):
     for index, line in enumerate(lines):
         heading = re.sub(r"\s+", " ", line).strip().casefold()
         heading = re.sub(r"^\d+(?:\.\d+)*[.)]?\s*", "", heading)
+        next_line = re.sub(r"\s+", " ", lines[index + 1]).strip().casefold() if index + 1 < len(lines) else ""
+        combined_heading = f"{heading} {next_line}".strip()
         if heading in {"illustrative vendor quotations", "vendor quotations", "vendor quotation"}:
             start = index + 1
+            break
+        if combined_heading in {"vendor quotations", "vendor quotation"}:
+            start = index + 2
             break
     if start is None:
         return []

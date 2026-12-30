@@ -40,6 +40,8 @@ def test_database_enforces_foreign_keys(isolated_database):
 
 def test_legacy_duplicate_quotations_do_not_break_initialisation(isolated_database):
     with database.get_connection() as connection:
+        # Simulate a pre-index legacy database that already allowed duplicates.
+        connection.execute("DROP INDEX idx_unique_rfq_vendor")
         project = connection.execute(
             "INSERT INTO projects (project_name, location, project_type) "
             "VALUES (?, ?, ?)",

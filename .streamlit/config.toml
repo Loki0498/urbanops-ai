@@ -1,0 +1,3 @@
+[server]
+# Keep in step with MAX_PDF_MB in modules/document_processing.py
+maxUploadSize = 25

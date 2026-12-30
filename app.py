@@ -15,6 +15,7 @@ from modules.ai_assistant import (
     validate_quotation_references,
 )
 from modules.document_processing import has_readable_text
+from modules.payment_terms import payment_milestones_match
 from modules.verification import (
     verify_quotation_facts,
     verify_narrative_claims,
@@ -266,6 +267,21 @@ def analyze_procurement_risks(vendor_quotations, extracted_information):
                     "Why it matters": (
                         "Confirm the advance amount and milestone-wise payment "
                         "allocation before accepting the quotation."
+                    )
+                })
+            elif not payment_milestones_match(requested_terms, terms):
+                observations.append({
+                    "Area": "Payment milestone wording",
+                    "Observation": (
+                        f"{vendor}'s payment terms mention different explicit "
+                        "milestones from those in the RFQ. "
+                        f"Requested: {requested_terms} Offered: {terms}"
+                    ),
+                    "Review priority": "Review",
+                    "Why it matters": (
+                        "Compare the actual payment triggers in the original "
+                        "RFQ and quotation; matching percentages alone do not "
+                        "establish matching payment conditions."
                     )
                 })
             elif requested_profile["mentions_inspection"] and not offered_profile["mentions_inspection"]:

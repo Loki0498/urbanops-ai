@@ -185,3 +185,11 @@ def add_quotation(rfq_id, vendor_id, total_amount, delivery_days, payment_terms)
         {"rfq": rfq_id, "vendor": vendor_id, "amount": total_amount,
          "days": delivery_days, "terms": payment_terms},
     ) == 1
+
+
+def set_vendor_status(vendor_id, status):
+    return _write("UPDATE vendors SET status = ? WHERE vendor_id = ?", (status, vendor_id)) == 1
+
+
+def delete_quotation(quotation_id):
+    return _write("DELETE FROM quotations WHERE quotation_id = ?", (quotation_id,)) == 1

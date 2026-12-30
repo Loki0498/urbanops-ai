@@ -193,7 +193,7 @@ All sample organisations, individuals, ratings, and transactions are illustrativ
 
 ## Current Project Status
 
-UrbanOps AI is a portfolio-stage MVP. Its core project, site, procurement, document intelligence, and AI-assisted analysis workflows have been implemented and manually tested.
+UrbanOps AI is a portfolio-stage MVP. Its core project, site, procurement, document intelligence, and AI-assisted analysis workflows have been implemented. Automated regression tests cover selected database, document extraction, payment-term, and AI-verification behaviours; the full application has not been independently validated end to end in every environment.
 
 The AI verification features use structured and heuristic checks. Narrative ranking checks only verify supported claims that can be linked to one vendor in the same sentence. These checks are not a full natural-language fact checker and do not guarantee that every AI-generated statement is correct.
 

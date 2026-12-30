@@ -17,6 +17,7 @@ from modules.ai_assistant import (
 from modules.document_processing import has_readable_text
 from modules.pdf_extraction import extract_vendor_quotations as _extract_vendor_quotations
 from modules.payment_terms import payment_milestones_match
+from modules.procurement_risk import calculate_procurement_risk_score
 from modules.verification import (
     verify_quotation_facts,
     verify_narrative_claims,
@@ -256,35 +257,6 @@ def analyze_procurement_risks(vendor_quotations, extracted_information):
         })
 
     return observations
-
-
-def calculate_procurement_risk_score(observations):
-    """Return a transparent heuristic score from rule-based review flags.
-
-    High-priority flags add 30 points; Review flags add 10 points.
-    The score is capped at 100 and is not a probability or financial loss estimate.
-    """
-    high_count = sum(1 for item in observations if item.get("Review priority") == "High")
-    review_count = sum(1 for item in observations if item.get("Review priority") == "Review")
-    score = min(100, high_count * 30 + review_count * 10)
-
-    if score >= 50:
-        level = "High"
-        explanation = "Several significant issues or a combination of high-priority and review flags need attention before proceeding."
-    elif score >= 20:
-        level = "Medium"
-        explanation = "Some commercial or delivery points need clarification before a decision."
-    else:
-        level = "Low"
-        explanation = "Few rule-based flags were identified. This does not mean the procurement is fully verified or risk-free."
-
-    return {
-        "score": score,
-        "level": level,
-        "high_count": high_count,
-        "review_count": review_count,
-        "explanation": explanation,
-    }
 
 
 def generate_procurement_decision_report_pdf(

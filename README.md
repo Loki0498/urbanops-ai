@@ -87,21 +87,22 @@ The application brings together operational data, vendor quotations, procurement
 urbanops-ai/
 ├── modules/
 │   ├── ai_assistant.py
-│   └── procurement_data.py
+│   ├── procurement_data.py
+│   └── verification.py
 ├── utils/
 │   ├── database.py
 │   └── sample_data.py
-├── Reports/                         # Generated reports (local)
 ├── tests/
-│   └── test_ai_verification.py
+│   ├── test_ai_verification.py
+│   └── test_verification.py
+├── .github/
+│   └── workflows/
+│       └── tests.yml
 ├── .gitignore
 ├── README.md
 ├── app.py
 ├── requirements.txt
 ├── requirements-dev.txt
-├── ai_assistant_demo.py
-├── gemini_connection_demo.py
-├── live_procurement_ai_demo.py
 └── test_database_context.py
 ```
 
@@ -182,7 +183,7 @@ Generated PDF reports are created from the app's report controls. The `Reports/`
 python -m pytest -q
 ```
 
-The narrative-verification regression tests are in `tests/test_ai_verification.py`. The older `test_database_context.py` checks the configured local database and therefore requires database initialisation and sample data first.
+The AI verification regression tests are in `tests/test_ai_verification.py` and `tests/test_verification.py`. Database tests in `test_database_context.py` use an isolated temporary database, so they do not read or modify your local application database. The GitHub Actions workflow runs compilation, database setup, sample-data loading, and the test suite on Python 3.11 and 3.12.
 
 ## Sample Data & Demonstration
 

@@ -224,12 +224,12 @@ def initialise_database():
                 ON quotations(rfq_id, vendor_id)
             """)
 
-            connection.commit()
-        finally:
-            connection.close()
+        connection.commit()
+    finally:
+        connection.close()
 
-        print("UrbanOps database created successfully!")
-        print(f"Database location: {DB_PATH}")
+    print("UrbanOps database created successfully!")
+    print(f"Database location: {DB_PATH}")
 
 
 if __name__ == "__main__":

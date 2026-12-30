@@ -15,6 +15,7 @@ from modules.ai_assistant import (
     validate_quotation_references,
 )
 from modules.document_processing import has_readable_text
+from modules.pdf_extraction import extract_vendor_quotations as _extract_vendor_quotations
 from modules.payment_terms import payment_milestones_match
 from modules.verification import (
     verify_quotation_facts,
@@ -73,78 +74,8 @@ def extract_project_information(text):
     return information
 
 def extract_vendor_quotations(text):
-    """Extract vendor quotations from row-based or column-based PDF text."""
-    quotations = []
-    start_marker = "5. Illustrative Vendor Quotations"
-    end_marker = "6. Risks and Action Items"
-
-    if start_marker not in text:
-        return quotations
-
-    section = text.split(start_marker, 1)[1]
-    if end_marker in section:
-        section = section.split(end_marker, 1)[0]
-
-    lines = [re.sub(r"\s+", " ", line).strip() for line in section.splitlines()]
-    lines = [line for line in lines if line]
-
-    row_pattern = re.compile(
-        r"^(.+?)\s+(?:(?:₹|Rs\.?|INR)\s*)?"
-        r"((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?)"
-        r"\s+(\d+)\s*(?:days?)?\s+(.+)$", re.IGNORECASE
-    )
-    amount_pattern = re.compile(
-        r"^(?:(?:₹|Rs\.?|INR)\s*)?"
-        r"((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?)$",
-        re.IGNORECASE
-    )
-    delivery_pattern = re.compile(r"^(\d+)\s*(?:days?|d)?$", re.IGNORECASE)
-    ignored = {
-        "vendor", "vendor (fictional)", "quotation (inr)",
-        "quotation amount (inr)", "delivery", "delivery period", "payment terms"
-    }
-
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        row = row_pattern.match(line)
-        if row:
-            vendor, amount_text, days_text, terms = row.groups()
-            amount = float(amount_text.replace(",", ""))
-            days = int(days_text)
-            if vendor.strip() and amount > 0 and days > 0:
-                quotations.append({
-                    "Vendor Name": vendor.strip(),
-                    "Quotation Amount (INR)": amount,
-                    "Delivery Period (Days)": days,
-                    "Payment Terms": terms.strip()
-                })
-            i += 1
-            continue
-
-        # Some PDF tables are extracted as one cell per line.
-        if line.lower() in ignored or i + 3 >= len(lines):
-            i += 1
-            continue
-
-        amount_match = amount_pattern.match(lines[i + 1])
-        days_match = delivery_pattern.match(lines[i + 2])
-        if amount_match and days_match:
-            amount = float(amount_match.group(1).replace(",", ""))
-            days = int(days_match.group(1))
-            terms = lines[i + 3].strip()
-            if amount > 0 and days > 0 and terms.lower() not in ignored:
-                quotations.append({
-                    "Vendor Name": line,
-                    "Quotation Amount (INR)": amount,
-                    "Delivery Period (Days)": days,
-                    "Payment Terms": terms
-                })
-                i += 4
-                continue
-        i += 1
-
-    return quotations
+    """Compatibility wrapper for the tested PDF quotation extractor."""
+    return _extract_vendor_quotations(text)
 
 
 # ---------------------------------

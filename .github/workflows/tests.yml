@@ -29,5 +29,11 @@ jobs:
       - name: Compile application modules
         run: python -m compileall -q app.py modules utils tests
 
+      - name: Initialise test database
+        run: python -m utils.database
+
+      - name: Load test data
+        run: python -m utils.sample_data
+
       - name: Run automated tests
-        run: python -m pytest -q tests
+        run: python -m pytest -q

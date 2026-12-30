@@ -164,12 +164,35 @@ def initialise_database():
         )
     """)
 
-    # Prevent duplicate vendor names (case-insensitive)
-    cursor.execute("""
-        CREATE UNIQUE INDEX IF NOT EXISTS
-        idx_unique_vendor_name
-        ON vendors(LOWER(TRIM(vendor_name)))
-    """)
+    # Prevent duplicate vendor names where existing data permits it.
+    # Do not block application startup if a legacy database already has
+    # duplicate names; report them so they can be reviewed and resolved.
+    duplicate_vendors = cursor.execute("""
+        SELECT LOWER(TRIM(vendor_name)) AS normalized_name,
+               GROUP_CONCAT(vendor_id) AS vendor_ids,
+               COUNT(*) AS record_count
+        FROM vendors
+        GROUP BY LOWER(TRIM(vendor_name))
+        HAVING COUNT(*) > 1
+    """).fetchall()
+
+    if duplicate_vendors:
+        print(
+            "WARNING: Duplicate vendor names were found. "
+            "The unique vendor-name index was not created. "
+            "Review vendor records before merging or deleting anything."
+        )
+        for duplicate in duplicate_vendors:
+            print(
+                f"Duplicate '{duplicate[0]}' in vendor IDs: "
+                f"{duplicate[1]}"
+            )
+    else:
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_unique_vendor_name
+            ON vendors(LOWER(TRIM(vendor_name)))
+        """)
 
     # Prevent duplicate quotations from the same vendor for one RFQ
     cursor.execute("""

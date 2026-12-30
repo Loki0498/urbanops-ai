@@ -2589,102 +2589,90 @@ elif page == "Procurement AI Assistant":
                                 source_context,
                                 api_key
                             )
-                        validation = validate_quotation_references(
-                            answer,
-                            source_context
-                        )
 
+                        if not answer or not answer.strip():
+                            raise RuntimeError("Gemini returned an empty response.")
+
+                    except KeyError:
+                        st.error(
+                            "GEMINI_API_KEY was not found. Check "
+                            ".streamlit/secrets.toml and restart the app."
+                        )
+                    except Exception as error:
+                        st.error(f"AI analysis was not completed: {error}")
+                    else:
+                        validation = validate_quotation_references(
+                            answer, source_context
+                        )
                         if validation["valid"]:
                             st.success(validation["message"])
                         else:
                             st.warning(validation["message"])
+
                         fact_results = verify_quotation_facts(
-                            answer,
-                            source_context
+                            answer, source_context
                         )
-
                         st.subheader("Quotation Fact Verification")
-
-                        fact_df = pd.DataFrame(fact_results)
-
                         st.dataframe(
-                            fact_df,
+                            pd.DataFrame(fact_results),
                             use_container_width=True,
                             hide_index=True
                         )
-
                         if fact_results and all(
                             result.get("overall_match") is True
                             for result in fact_results
                         ):
                             st.success(
-                                "All quotation amounts, delivery periods "
-                                "and payment terms match the database."
+                                "All structured quotation records match the database."
                             )
                         else:
                             st.warning(
-                                "Quotation verification requires review. "
-                                "One or more records are missing, duplicated, "
-                                "unknown or contain mismatched facts."
+                                "Quotation verification requires review."
                             )
-                    # Narrative Claim Verification
+
                         narrative_results = verify_narrative_claims(
-                            answer,
-                            source_context
+                            answer, source_context
                         )
-
                         st.subheader("Narrative Claim Verification")
-
-                        narrative_df = pd.DataFrame(narrative_results)
-
                         st.dataframe(
-                            narrative_df,
+                            pd.DataFrame(narrative_results),
                             use_container_width=True,
                             hide_index=True
                         )
-
                         if narrative_results and all(
                             result.get("passed") is True
                             for result in narrative_results
                         ):
                             st.success(
-                                "All selected narrative claims match "
-                                "the expected database facts."
+                                "All detected narrative claims passed the heuristic checks."
                             )
                         else:
                             st.warning(
-                                "Some narrative claims could not be verified. "
-                                "Review the results before relying on the AI analysis."
+                                "Some narrative claims were not verified. "
+                                "These checks are heuristic and do not prove the entire answer is correct."
                             )
-                        # Numerical Claim Verification
+
                         numerical_results = verify_numerical_claims(
-                            answer,
-                            source_context
+                            answer, source_context
                         )
-
                         st.subheader("Numerical Claim Verification")
-
-                        numerical_df = pd.DataFrame(numerical_results)
-
                         st.dataframe(
-                            numerical_df,
+                            pd.DataFrame(numerical_results),
                             use_container_width=True,
                             hide_index=True
                         )
-
                         if numerical_results and all(
                             result.get("passed") is True
                             for result in numerical_results
                         ):
                             st.success(
-                                "All detected numerical claims match "
-                                "the database records."
+                                "All detected numerical claims passed the checks."
                             )
                         else:
                             st.warning(
-                                "Some numerical claims could not be verified. "
-                                "Review the results before relying on the AI analysis."
+                                "Some numerical claims were not verified."
                             )
+
                         st.subheader("AI Assistant Response")
                         st.markdown(answer)
                         st.caption(
@@ -2717,13 +2705,6 @@ elif page == "Procurement AI Assistant":
                             st.error(
                                 f"Could not generate the AI PDF report: {report_error}"
                             )
-                    except KeyError:
-                        st.error(
-                            "GEMINI_API_KEY was not found. Check "
-                            ".streamlit/secrets.toml and restart the app."
-                        )
-                    except Exception as error:
-                        st.error(f"Could not generate an AI response: {error}")
 
     except Exception as error:
         st.error(f"Could not retrieve procurement records: {error}")

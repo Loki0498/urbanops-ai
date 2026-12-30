@@ -336,13 +336,13 @@ def verify_quotation_facts(answer, context):
 def _parse_vendor_records(context):
     """Parse the structured vendor blocks produced by get_rfq_context."""
     records = []
-    blocks = re.split(r"(?=Vendor \\d+:)", context)
+    blocks = re.split(r"(?=Vendor \d+:)", context)
     for block in blocks:
-        name = re.search(r"Vendor \\d+:\\s*(.+)", block)
-        amount = re.search(r"Quotation Amount:\\s*INR\\s*([\\d,]+(?:\\.\\d+)?)", block)
-        delivery = re.search(r"Delivery Period:\\s*(\\d+)\\s*days", block)
-        rating = re.search(r"Vendor Rating:\\s*([\\d.]+)", block)
-        status = re.search(r"Rating Verification:\\s*([^\\r\\n]+)", block)
+        name = re.search(r"Vendor \d+:\s*(.+)", block)
+        amount = re.search(r"Quotation Amount:\s*INR\s*([\d,]+(?:\.\d+)?)", block)
+        delivery = re.search(r"Delivery Period:\s*(\d+)\s*days", block)
+        rating = re.search(r"Vendor Rating:\s*([\d.]+)", block)
+        status = re.search(r"Rating Verification:\s*([^\r\n]+)", block)
         if not (name and amount and delivery):
             continue
         records.append({
@@ -372,7 +372,7 @@ def verify_narrative_claims(answer, context):
         }]
 
     sentences = [
-        part.strip() for part in re.split(r"(?<=[.!?])\\s+|\\n+", answer)
+        part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", answer)
         if part.strip()
     ]
     checks = []
@@ -399,7 +399,7 @@ def verify_narrative_claims(answer, context):
         for sentence in claim_sentences:
             mentioned = [
                 record for record in records
-                if re.search(r"(?<![\\w])" + re.escape(record["vendor"]) + r"(?![\\w])",
+                if re.search(r"(?<![\w])" + re.escape(record["vendor"]) + r"(?![\w])",
                              sentence, re.IGNORECASE)
             ]
             passed = (
@@ -424,7 +424,7 @@ def verify_narrative_claims(answer, context):
             sentence for sentence in sentences
             if re.search(r"rating|verified|verification|pending",
                          sentence, re.IGNORECASE)
-            and re.search(r"(?<![\\w])" + re.escape(record["vendor"]) + r"(?![\\w])",
+            and re.search(r"(?<![\w])" + re.escape(record["vendor"]) + r"(?![\w])",
                           sentence, re.IGNORECASE)
         ]
         for sentence in status_sentences:

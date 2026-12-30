@@ -194,12 +194,34 @@ def initialise_database():
             ON vendors(LOWER(TRIM(vendor_name)))
         """)
 
-    # Prevent duplicate quotations from the same vendor for one RFQ
-    cursor.execute("""
-        CREATE UNIQUE INDEX IF NOT EXISTS
-        idx_unique_rfq_vendor
-        ON quotations(rfq_id, vendor_id)
-    """)
+    # Prevent duplicate quotations for one RFQ/vendor pair when legacy
+    # data permits it. Preserve startup when older databases already
+    # contain duplicates so users can review them without data loss.
+    duplicate_quotations = cursor.execute("""
+        SELECT rfq_id, vendor_id, GROUP_CONCAT(quotation_id) AS quotation_ids,
+               COUNT(*) AS record_count
+        FROM quotations
+        GROUP BY rfq_id, vendor_id
+        HAVING COUNT(*) > 1
+    """).fetchall()
+
+    if duplicate_quotations:
+        print(
+            "WARNING: Duplicate RFQ/vendor quotations were found. "
+            "The unique quotation index was not created. "
+            "Review duplicate quotation records before resolving them."
+        )
+        for duplicate in duplicate_quotations:
+            print(
+                f"Duplicate quotations for RFQ {duplicate[0]}, "
+                f"vendor {duplicate[1]}: {duplicate[2]}"
+            )
+    else:
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS
+            idx_unique_rfq_vendor
+            ON quotations(rfq_id, vendor_id)
+        """)
 
     connection.commit()
     connection.close()
